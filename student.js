@@ -633,7 +633,7 @@ const phtDay=()=>new Date(Date.now()+8*3600e3).toISOString().slice(0,10);
 let selfieBusy=false;
 async function flushSelfieQueue(){
   const q=readJSON(SELFIE_Q_KEY,null);if(!q)return;
-  try{const {error}=await client.rpc('lsc_submit_selfie',{p_image:q.image||null,p_reason:q.reason||null});
+  try{const {error}=await client.rpc('lsc_submit_selfie',{p_image:q.image||null,p_reason:q.reason||null,p_auto:false});
     if(!error||!isNetworkError(error))localStorage.removeItem(SELFIE_Q_KEY);}catch{}
 }
 async function selfieGate(){
@@ -697,20 +697,22 @@ async function selfieGate(){
    '<p class="sg-priv">Your photo is seen by LSC officials only and deleted after 7 days.</p></div>';
   document.body.appendChild(ov);
   const q=id=>ov.querySelector(id),msg=q('#sgMsg'),vid=q('#sgVid'),img=q('#sgImg');
-  let stream=null,jpeg=null,busy=false;
+  let stream=null,jpeg=null,busy=false,autoMsg='';
   const stopStream=()=>{try{stream&&stream.getTracks().forEach(t=>t.stop())}catch{}stream=null;};
   const finish=async(image,reason)=>{
     if(busy)return;busy=true;
     q('#sgUse').disabled=true;q('#sgReasonGo').disabled=true;msg.textContent='Saving…';
     stopStream();
     try{
-      const {error}=await client.rpc('lsc_submit_selfie',{p_image:image,p_reason:reason});
+      const {data:sub,error}=await client.rpc('lsc_submit_selfie',{p_image:image,p_reason:reason});
+      if(!error&&sub?.attendance==='IN')autoMsg='Your Time IN was recorded at '+new Date(sub.at||Date.now()).toLocaleTimeString('en-PH',{timeZone:'Asia/Manila',hour:'numeric',minute:'2-digit'})+'.';
+      else if(!error&&sub?.attendance==='ALREADY')autoMsg='Your attendance for today was already recorded.';
       if(error&&isNetworkError(error))localStorage.setItem(SELFIE_Q_KEY,JSON.stringify({image,reason}));
       else if(error){msg.textContent='Could not save: '+error.message;busy=false;q('#sgUse').disabled=false;q('#sgReasonGo').disabled=false;return;}
     }catch{try{localStorage.setItem(SELFIE_Q_KEY,JSON.stringify({image,reason}))}catch{}}
     try{sessionStorage.setItem(SELFIE_DAY_KEY,'1')}catch{}
-    q('#sgTitle').textContent='Thank you!';msg.textContent='Check-in recorded. Opening attendance…';
-    await new Promise(r=>setTimeout(r,700));
+    q('#sgTitle').textContent='Thank you!';msg.textContent='Check-in recorded. '+(autoMsg||'Opening attendance…');
+    await new Promise(r=>setTimeout(r,autoMsg?2200:700));
     ov.remove();selfieBusy=false;
     if(wasCam)startCamera();
   };

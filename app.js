@@ -92,6 +92,8 @@ async function loadData(){
  const [s,l,c,a]=await Promise.all([studentQuery,logQuery,classQuery,state.role==='official'?sb.rpc('lsc_list_roles'):Promise.resolve({data:[],error:null})]);
  if(s.error||l.error||c.error||a.error){toast(s.error?.message||l.error?.message||c.error?.message||a.error?.message||'Unable to load data.',true);return;}
  state.students=s.data||[];state.logs=l.data||[];state.classes=c.data||[];state.assignments=a.data||[];
+ state.mayorStudents={};
+ if(state.role==='official'){try{const ms=await sb.rpc('lsc_mayor_students');(ms.data||[]).forEach(x=>{state.mayorStudents[String(x.email).toLowerCase()]=x.student_id+' · '+x.full_name;});}catch{}}
 }
 function brand(){return '<img src="./assets/lsc-glass-logo.png?v=2" class="lsc-logo" alt="LSC official crest"><span><span class="brand-title" style="display:block">Attendance System</span><span class="brand-sub">BULSU LABORATORY HIGH SCHOOL</span></span>';}
 function loginHTML(){
@@ -284,6 +286,7 @@ function settingsHTML(){
  '<label class="field check-field"><input type="checkbox" name="public_stats"'+(d.public_stats?' checked':'')+'> <span>Show the public stats screen (<a href="./stats.html" target="_blank" rel="noopener">stats.html</a>) — counts per grade only, no names. Anyone with the link can see it while this is on.</span></label>'+
  '<label class="field check-field"><input type="checkbox" name="public_id_check"'+(d.public_id_check?' checked':'')+'> <span>Open the public ID check (<a href="./test.html" target="_blank" rel="noopener">test.html</a>) — students type or scan their ID, no sign-in. Shows only a partly hidden name and class, 15 tries per 10 minutes per device.</span></label>'+
  '<label class="field check-field"><input type="checkbox" name="public_id_photo"'+(d.public_id_photo?' checked':'')+'> <span>Also show the student\'s photo on the public ID check. Anyone who knows or guesses an ID number can see that photo. Needs school approval.</span></label>'+
+ '<label class="field check-field"><input type="checkbox" name="mayor_auto_attendance"'+(d.mayor_auto_attendance?' checked':'')+'> <span>Class mayors: after the selfie, automatically record the mayor\'s own Time IN (once per day). Set each mayor\'s Student ID under Officials. The selfie is a check by people, not automatic face matching.</span></label>'+
  '<label class="field check-field"><input type="checkbox" name="mayor_selfie"'+(d.mayor_selfie?' checked':'')+'> <span>Class mayors must take a selfie every time they open the Attendance page (once per browser session). Photos are visible to LSC officials only and deleted after 7 days. Needs school approval (minors).</span></label>'+
  '<div style="margin:-4px 0 10px"><button type="button" class="btn btn-secondary" data-act="mayorCheckins">View today\'s mayor check-ins</button></div>'+
  '<label class="field check-field"><input type="checkbox" name="parent_absent_alerts"'+(d.parent_absent_alerts?' checked':'')+'> <span>Tell linked parents when no Time IN is recorded yet ('+(d.student_links||0)+' linked chats)</span></label>'+
@@ -311,7 +314,7 @@ function settingsHTML(){
 }
 async function saveSettings(form){
  const f=form.elements,g=n=>f[n].value;
- const p={lag_points:parseInt(g('lag_points'),10),late_cutoff:g('late_cutoff'),summary_time:g('summary_time'),eod_time:g('eod_time'),lag_start_hour:parseInt(g('lag_start_hour'),10),lag_end_hour:parseInt(g('lag_end_hour'),10),lag_interval:parseInt(g('lag_interval'),10),telegram_enabled:f.telegram_enabled.checked,student_notifications:f.student_notifications.checked,correction_alerts:f.correction_alerts.checked,mayor_notifications:f.mayor_notifications.checked,mayor_reminder_time:g('mayor_reminder_time'),parent_absent_alerts:f.parent_absent_alerts.checked,parent_alert_time:g('parent_alert_time'),public_stats:f.public_stats.checked,mayor_selfie:f.mayor_selfie.checked,public_id_check:f.public_id_check.checked,public_id_photo:f.public_id_photo.checked};
+ const p={lag_points:parseInt(g('lag_points'),10),late_cutoff:g('late_cutoff'),summary_time:g('summary_time'),eod_time:g('eod_time'),lag_start_hour:parseInt(g('lag_start_hour'),10),lag_end_hour:parseInt(g('lag_end_hour'),10),lag_interval:parseInt(g('lag_interval'),10),telegram_enabled:f.telegram_enabled.checked,student_notifications:f.student_notifications.checked,correction_alerts:f.correction_alerts.checked,mayor_notifications:f.mayor_notifications.checked,mayor_reminder_time:g('mayor_reminder_time'),parent_absent_alerts:f.parent_absent_alerts.checked,parent_alert_time:g('parent_alert_time'),public_stats:f.public_stats.checked,mayor_selfie:f.mayor_selfie.checked,mayor_auto_attendance:f.mayor_auto_attendance.checked,public_id_check:f.public_id_check.checked,public_id_photo:f.public_id_photo.checked};
  if(!(p.lag_points>=1&&p.lag_points<=50))return toast('Lagging threshold must be between 1 and 50.',true);
  if(p.lag_start_hour>=p.lag_end_hour)return toast('Lag alerts must stop after they start.',true);
  state.settings.busy=true;render();
@@ -841,11 +844,12 @@ function officialsHTML(){
  const opts=state.classes.map(c=>'<option value="'+esc(c.id)+'">'+esc(c.grade_level+' · '+c.section)+'</option>').join('');
  return header('Role Assignments','Only LSC Officials may assign, change, or revoke roles.')+
  '<div class="two-col" style="margin-top:0"><div class="card pad"><div class="section-title"><h3>Current Assignments</h3><span class="muted small">'+state.assignments.length+' accounts</span></div>'+
- (state.assignments.length?'<div class="table-wrap"><table class="table"><thead><tr><th>User Email</th><th>Role</th><th>Class</th><th>Action</th></tr></thead><tbody>'+
- state.assignments.map(a=>'<tr><td>'+esc(a.email)+'</td><td><span class="badge '+(a.role==='class_mayor'?'out':'')+'">'+esc(a.display_title||(a.role==='official'?'LSC Official':'Class Mayor'))+'</span></td><td>'+esc(a.class_id?classTitle(a.class_id):'Whole School')+'</td><td>'+(a.user_id===state.user?.id?'—':'<button type="button" class="linkbtn" data-act="revokeRole" data-id="'+esc(a.user_id)+'">Revoke</button>')+'</td></tr>').join('')+'</tbody></table></div>':'<div class="empty">No assignments have been made.</div>')+
+ (state.assignments.length?'<div class="table-wrap"><table class="table"><thead><tr><th>User Email</th><th>Role</th><th>Class</th><th>Own Student ID</th><th>Action</th></tr></thead><tbody>'+
+ state.assignments.map(a=>'<tr><td>'+esc(a.email)+'</td><td><span class="badge '+(a.role==='class_mayor'?'out':'')+'">'+esc(a.display_title||(a.role==='official'?'LSC Official':'Class Mayor'))+'</span></td><td>'+esc(a.class_id?classTitle(a.class_id):'Whole School')+'</td><td>'+esc(a.role==='class_mayor'?((state.mayorStudents||{})[String(a.email).toLowerCase()]||'—'):'')+'</td><td>'+(a.user_id===state.user?.id?'—':'<button type="button" class="linkbtn" data-act="revokeRole" data-id="'+esc(a.user_id)+'">Revoke</button>')+'</td></tr>').join('')+'</tbody></table></div>':'<div class="empty">No assignments have been made.</div>')+
  '</div><div class="card pad"><div class="section-title"><h3>Assign a Role</h3></div><form id="roleForm" class="stack">'+
  '<label class="field">Existing account email<input type="email" name="email" placeholder="mayor@school.example" required></label>'+
  '<label class="field">Access role<select name="role" id="roleSelect" required><option value="class_mayor">Class Mayor</option><option value="official">LSC Official</option></select></label>'+
+ '<label class="field" id="roleStudentWrap">Mayor\'s own Student ID (optional, for automatic attendance)<input type="text" name="mayor_student" inputmode="numeric" maxlength="12" placeholder="e.g. 2023000028"></label>'+
  '<label class="field" id="roleClassWrap">Assigned Class<select name="class_id" id="roleClassSelect" required><option value="">Select class…</option>'+opts+'</select></label>'+
  '<button class="btn" type="submit">Assign / Update Role</button></form><div class="notice warn" style="margin-top:18px">The account must already exist in Supabase Authentication. Invitations and password creation remain under the school administrator’s control.</div></div></div>';
 }
@@ -929,7 +933,9 @@ async function assignRole(form){
    else state.assignments.push({user_id:'demo-user-'+Date.now(),email,role,class_id});
   }else{
    const {error}=await sb.rpc('lsc_assign_role',{p_email:email,p_role:role,p_class_id:class_id||null});
-   if(error)throw error;await loadData();
+   if(error)throw error;
+   if(role==='class_mayor'){const mine=form.elements.mayor_student.value.trim();const r2=await sb.rpc('lsc_set_mayor_student',{p_email:email,p_student_number:mine});if(r2.error)throw r2.error;}
+   await loadData();
   }
   render();toast('Role assigned successfully.');
  }catch(e){toast(e.message||'Could not assign role.',true);}
@@ -1038,7 +1044,7 @@ document.addEventListener('keydown',e=>{
   document.querySelector('.hamb')?.focus();
  }
 });
-root.addEventListener('change',e=>{if(e.target.id==='clFile'&&e.target.files?.[0]){const f=e.target.files[0];e.target.value='';void importSexCsv(f);return;}if(e.target.id==='corrKind'){const rm=e.target.value==='REMOVE';document.getElementById('corrTimeWrap').hidden=rm;document.getElementById('corrEventWrap').hidden=!rm;document.getElementById('corrLoadBtn').hidden=!rm;const t=document.querySelector('#corrForm [name=time]');if(t)t.required=!rm;}if(e.target.id==='roleSelect'){const wrap=document.getElementById('roleClassWrap');if(wrap){wrap.hidden=e.target.value==='official';document.getElementById('roleClassSelect').required=e.target.value==='class_mayor';}}});
+root.addEventListener('change',e=>{if(e.target.id==='clFile'&&e.target.files?.[0]){const f=e.target.files[0];e.target.value='';void importSexCsv(f);return;}if(e.target.id==='corrKind'){const rm=e.target.value==='REMOVE';document.getElementById('corrTimeWrap').hidden=rm;document.getElementById('corrEventWrap').hidden=!rm;document.getElementById('corrLoadBtn').hidden=!rm;const t=document.querySelector('#corrForm [name=time]');if(t)t.required=!rm;}if(e.target.id==='roleSelect'){const wrap=document.getElementById('roleClassWrap');if(wrap){wrap.hidden=e.target.value==='official';const sw=document.getElementById('roleStudentWrap');if(sw)sw.hidden=e.target.value==='official';document.getElementById('roleClassSelect').required=e.target.value==='class_mayor';}}});
 root.addEventListener('input',e=>{
  if(e.target.id==='studentSearch'){
   state.query=e.target.value;
