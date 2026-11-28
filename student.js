@@ -109,6 +109,8 @@ async function onCameraScan(raw){
       scannerMessage('Saved offline. It will upload when the connection returns. Scan the next student ID.');
     }else if(status==='DUPLICATE'){
       scannerMessage('This ID was already recorded recently. No duplicate attendance was added.');
+    }else if(status==='COOLDOWN'){
+      scannerMessage('Too early for Time OUT. See the message above.',true);
     }else{
       camera.lastScans.set(studentId,Date.now()-116000);
       scannerMessage('Attendance was not recorded. Verify the ID or class and scan again.',true);
@@ -272,6 +274,7 @@ async function flushQueue(){
         if(isNetworkError(error))break;
         const failed=readJSON(FAILED_KEY,[]);failed.push({student_id:item.student_id,at:item.at,reason:error.message||'Rejected'});writeJSON(FAILED_KEY,failed);
       }
+      else if(data?.status==='COOLDOWN'){const failed=readJSON(FAILED_KEY,[]);failed.push({student_id:item.student_id,at:item.at,reason:'Too early for Time OUT (cooldown)'});writeJSON(FAILED_KEY,failed);}
       q=q.slice(1);setQueue(q);
     }
   }finally{syncing=false;renderSyncBar();}
@@ -548,6 +551,17 @@ async function recordAttendance(event=null,scannedId=null) {
       }
     }
     const status=result.status||'SUCCESS';
+    if(status==='COOLDOWN'){
+      const t=v=>new Date(v).toLocaleTimeString('en-PH',{timeZone:'Asia/Manila',hour:'numeric',minute:'2-digit'});
+      appendMessage('ERROR','Too early for Time OUT',[
+        (result.full_name||'Student')+' · '+(result.student_id||id),
+        ((result.grade_level||'')+' '+(result.section||'')).trim(),
+        'Time IN was at '+t(result.last_in_at)+'. Time OUT opens at '+t(result.available_at)+' ('+result.minutes_left+' min left).',
+        'No attendance record was created.'
+      ]);
+      studentInput.value='';
+      return 'COOLDOWN';
+    }
     if(status==='SUCCESS'&&result.event_type==='IN'){
       const arrivalCard=appendArrivalCard(result,id);
       void loadStudentPhotoUrl(result.student_id||id).then(url=>{
