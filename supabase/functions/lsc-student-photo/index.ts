@@ -92,6 +92,35 @@ const photoCache = new Map<string, { bytes: ArrayBuffer; mime: string; t: number
 const FILE_TTL = 30 * 60_000, PHOTO_TTL = 60 * 60_000;
 function trim(m: Map<string, any>, max: number) { while (m.size > max) m.delete(m.keys().next().value as string); }
 
+
+// Lists one Drive folder (all pages) and returns the set of student ids that have a matching photo file; also warms fileCache.
+async function scanFolder(token: string, folder: string, ids: string[]): Promise<Set<string>> {
+  const found = new Set<string>();
+  let files: any[] = [], pageToken = "";
+  for (let i = 0; i < 6; i++) {
+    const lu = new URL("https://www.googleapis.com/drive/v3/files");
+    const q: Record<string, string> = {
+      q: "'" + folder + "' in parents and trashed = false", pageSize: "1000",
+      fields: "nextPageToken,files(id,name,mimeType,size,thumbnailLink)", supportsAllDrives: "true", includeItemsFromAllDrives: "true",
+    };
+    if (pageToken) q.pageToken = pageToken;
+    lu.search = new URLSearchParams(q).toString();
+    const lr = await fetch(lu, { headers: { Authorization: "Bearer " + token } });
+    if (!lr.ok) throw new Error("Google Drive list failed");
+    const d = await lr.json();
+    files = files.concat(d.files || []);
+    pageToken = d.nextPageToken || "";
+    if (!pageToken) break;
+  }
+  for (const id of ids) {
+    const list = files.filter((f) => matchesId(f, id));
+    list.sort((x, y) => (String(x.mimeType || "").startsWith("image/") ? 0 : 1) - (String(y.mimeType || "").startsWith("image/") ? 0 : 1));
+    if (list.length) { found.add(id); fileCache.set(folder + ":" + id, { list, t: Date.now() }); }
+  }
+  trim(fileCache, 1500);
+  return found;
+}
+
 async function findDrivePhoto(token: string, folderId: string, studentId: string) {
   const key = folderId + ":" + studentId, hit = fileCache.get(key);
   if (hit && Date.now() - hit.t < FILE_TTL) return hit.list;
@@ -157,13 +186,50 @@ Deno.serve(async (request: Request) => {
     try { body = await request.json(); } catch { return jsonError("Invalid request", 400); }
     const roster = body.action === "roster";
     const studentId = String(body.student_id || "").trim();
-    if (!roster && !/^[0-9]{7,12}$/.test(studentId)) return jsonError("Invalid Student ID", 400);
+    if (!roster && body.action !== "photo_status" && !/^[0-9]{7,12}$/.test(studentId)) return jsonError("Invalid Student ID", 400);
 
     const caller = createClient(url, anon, {
       global: { headers: { Authorization: authorization } },
       auth: { persistSession: false, autoRefreshToken: false },
     });
     const admin = createClient(url, serviceRole, { auth: { persistSession: false, autoRefreshToken: false } });
+    if (body.action === "photo_status") {
+      // Officials only: which active students have a photo file in their class's Drive folder.
+      const [u, tok] = await Promise.all([
+        caller.auth.getUser(),
+        getGoogleAccessToken().then((v) => ({ v }), (e) => ({ e })),
+      ]);
+      if (u.error || !u.data.user) return jsonError("Sign in required", 401);
+      const { data: role } = await admin.from("lsc_staff_roles").select("role").eq("user_id", u.data.user.id).maybeSingle();
+      if (role?.role !== "official") return jsonError("LSC Official access required", 403);
+      if ("e" in tok) throw (tok as any).e;
+      const [stu, cls] = await Promise.all([
+        admin.from("lsc_students").select("student_id,class_id").eq("active", true).limit(3000),
+        admin.from("lsc_classes").select("id,photo_folder_id").limit(500),
+      ]);
+      const folderOf = new Map<string, string>();
+      (cls.data || []).forEach((c: any) => { const f = String(c.photo_folder_id || "").trim(); if (/^[A-Za-z0-9_-]{10,}$/.test(f)) folderOf.set(c.id, f); });
+      const byFolder = new Map<string, string[]>();
+      const noFolder: string[] = [];
+      (stu.data || []).forEach((r: any) => {
+        const f = folderOf.get(r.class_id);
+        if (!f) { noFolder.push(String(r.student_id)); return; }
+        (byFolder.get(f) || byFolder.set(f, []).get(f)!).push(String(r.student_id));
+      });
+      const have: string[] = [], missing: string[] = [], unknown: string[] = [];
+      const entries = [...byFolder.entries()];
+      let n = 0;
+      await Promise.all(Array.from({ length: 4 }, async () => {
+        while (n < entries.length) {
+          const [folder, ids] = entries[n++];
+          try {
+            const found = await scanFolder((tok as any).v, folder, ids);
+            ids.forEach((id) => (found.has(id) ? have : missing).push(id));
+          } catch (_) { unknown.push(...ids); }
+        }
+      }));
+      return jsonResponse({ have, missing, unknown, no_folder: noFolder });
+    }
     if (roster) {
       // Warm-up for the kiosk: one Drive listing per class fills the file cache, and the ids tell the client what to preload.
       const [u, acc, tok] = await Promise.all([
@@ -181,21 +247,7 @@ Deno.serve(async (request: Request) => {
       const folder = String(cls.data?.photo_folder_id || "").trim();
       if (!("e" in tok) && /^[A-Za-z0-9_-]{10,}$/.test(folder) && ids.length) {
         try {
-          const lu = new URL("https://www.googleapis.com/drive/v3/files");
-          lu.search = new URLSearchParams({
-            q: "'" + folder + "' in parents and trashed = false", pageSize: "1000",
-            fields: "files(id,name,mimeType,size,thumbnailLink)", supportsAllDrives: "true", includeItemsFromAllDrives: "true",
-          }).toString();
-          const lr = await fetch(lu, { headers: { Authorization: "Bearer " + (tok as any).v } });
-          if (lr.ok) {
-            const files: any[] = (await lr.json()).files || [];
-            for (const id of ids) {
-              const list = files.filter((f) => matchesId(f, id));
-              list.sort((x, y) => (String(x.mimeType || "").startsWith("image/") ? 0 : 1) - (String(y.mimeType || "").startsWith("image/") ? 0 : 1));
-              if (list.length) fileCache.set(folder + ":" + id, { list, t: Date.now() });
-            }
-            trim(fileCache, 800);
-          }
+          await scanFolder((tok as any).v, folder, ids);
         } catch (_) { /* warm-up only */ }
       }
       return jsonResponse({ ids });

@@ -6,7 +6,7 @@ const sb = createClient(SB_URL, SB_KEY, { auth: { persistSession: true, autoRefr
 const root = document.getElementById('app');
 const state = {
   demo: false, user: null, role: null, page: 'overview', loading: false,
-  students: [], logs: [], classes: [], assignments: [], classId: null, lastResult: null, query: '', recordDate: todayPH(),
+  students: [], logs: [], classes: [], assignments: [], classId: null, lastResult: null, query: '', photoStatus: null, photoFilter: 'all', photoChecking: false, recordDate: todayPH(),
   busy: false, mobileNav: false, loginMode:'email', otpSent:false, otpEmail:'', showPasswordSetup:false,
   live:{data:null,error:null,at:null,busy:false},corr:{data:[],error:null,busy:false},tgLink:null,settings:{data:null,error:null,busy:false},
   schoolYears:[],activeSchoolYearId:null,activeSchoolYearLabel:'',recordSchoolYearId:null,yearPreview:null,yearRoster:null,
@@ -574,6 +574,32 @@ async function generateAttendanceReport(){
  }catch(e){try{w.close()}catch(_){}toast('Could not build the report: '+(e.message||e),true);}
 }
 
+
+async function fnToken(){const {data:{session}}=await sb.auth.getSession();return session?.access_token||null;}
+async function loadPhotoStatus(auto){
+ if(state.demo||state.role!=='official'||state.photoChecking)return;
+ if(auto&&state.photoStatus)return;
+ state.photoChecking=true;render();
+ try{
+  const tk=await fnToken();if(!tk)throw new Error('Sign in again');
+  const r=await fetch(SB_URL+'/functions/v1/lsc-student-photo',{method:'POST',headers:{apikey:SB_KEY,Authorization:'Bearer '+tk,'Content-Type':'application/json'},body:JSON.stringify({action:'photo_status'})});
+  if(!r.ok)throw new Error((await r.json().catch(()=>({}))).error||('HTTP '+r.status));
+  const d=await r.json();
+  state.photoStatus={have:new Set(d.have||[]),missing:new Set(d.missing||[]),unknown:new Set([...(d.unknown||[]),...(d.no_folder||[])])};
+ }catch(e){toast('Could not check photos: '+(e.message||e),true);}
+ state.photoChecking=false;render();
+}
+async function previewStudentPhoto(sid,name){
+ const tk=await fnToken();if(!tk)return toast('Sign in again.',true);
+ toast('Loading photo…');
+ try{
+  const r=await fetch(SB_URL+'/functions/v1/lsc-student-photo',{method:'POST',headers:{apikey:SB_KEY,Authorization:'Bearer '+tk,'Content-Type':'application/json'},body:JSON.stringify({student_id:sid})});
+  if(!r.ok)throw new Error('No photo found');
+  const url=URL.createObjectURL(await r.blob());
+  showPanel('Student photo','<div style="text-align:center"><img src="'+url+'" alt="" style="max-width:100%;max-height:60vh;border-radius:16px"><p style="margin:10px 0 0"><b>'+esc(name)+'</b><br><span class="muted small">'+esc(sid)+'</span></p></div>');
+ }catch(e){toast(e.message||'Could not load the photo.',true);}
+}
+
 function showPanel(title,html){
  const o=document.createElement('div');
  o.style.cssText='position:fixed;inset:0;z-index:9999;background:rgba(15,28,52,.55);display:flex;align-items:flex-end;justify-content:center;padding:0';
@@ -668,16 +694,18 @@ async function decideCorrection(id,approve){
 function studentsHTML(){
  if(state.role!=='official')return '<div class="notice">LSC Official access required.</div>';
  const q=state.query.toLowerCase().trim();
- const rows=state.students.filter(s=>!q||s.student_id.includes(q)||s.full_name.toLowerCase().includes(q)||(s.section||'').toLowerCase().includes(q));
+ const ps=state.photoStatus,photoOf=s=>!ps?'?':ps.have.has(s.student_id)?'yes':ps.unknown.has(s.student_id)?'?':'no';
+ const rows=state.students.filter(s=>(!q||s.student_id.includes(q)||s.full_name.toLowerCase().includes(q)||(s.section||'').toLowerCase().includes(q))&&(state.photoFilter==='all'||(state.photoFilter==='missing'&&s.active&&photoOf(s)==='no')||(state.photoFilter==='has'&&photoOf(s)==='yes')));
  const pending=state.students.filter(x=>x.id_origin==='generated_pending_verification').length;
+ const actv=state.students.filter(s=>s.active),nHave=ps?actv.filter(s=>photoOf(s)==='yes').length:0,nMiss=ps?actv.filter(s=>photoOf(s)==='no').length:0;
  return header('Student Directory','Review imported masterlists, verify each Student ID, and manage enrollment status.','<button class="btn" data-act="addStudent">+ Add Student</button>')+
  (pending?'<div class="notice warn" style="margin-bottom:16px"><strong>'+pending+' generated attendance IDs require verification.</strong> The imported numbers are not official university Student IDs. Imported students are inactive until an LSC Official verifies an ID and explicitly activates the record. Do not use unverified IDs for real attendance.</div>':'')+
- '<div class="card pad"><div class="toolbar"><label class="field search">Find a student<input type="search" id="studentSearch" placeholder="Search by name, ID or section" value="'+esc(state.query)+'"></label><span class="muted small">'+rows.length+' students</span></div>'+
- '<div class="table-wrap"><table class="table"><thead><tr><th>Attendance ID</th><th>Full Name</th><th>Grade</th><th>Section</th><th>ID Source</th><th>Status</th><th>Action</th></tr></thead><tbody>'+
- rows.map(s=>'<tr><td class="mono strong">'+esc(s.student_id)+'</td><td>'+esc(s.full_name)+'</td><td>'+esc(s.grade_level||'—')+'</td><td>'+esc(s.section||'—')+'</td>'+
+ '<div class="card pad"><div class="toolbar"><label class="field search">Find a student<input type="search" id="studentSearch" placeholder="Search by name, ID or section" value="'+esc(state.query)+'"></label><label class="field">Photo<select id="photoFilter"><option value="all"'+(state.photoFilter==='all'?' selected':'')+'>All students</option><option value="missing"'+(state.photoFilter==='missing'?' selected':'')+'>No photo only</option><option value="has"'+(state.photoFilter==='has'?' selected':'')+'>With photo only</option></select></label><button type="button" class="btn btn-secondary" data-act="checkPhotos"'+(state.photoChecking?' disabled':'')+'>'+(state.photoChecking?'Checking…':'↻ Check photos')+'</button><span class="muted small">'+rows.length+' students'+(ps?' · <b style="color:#159c79">'+nHave+' with photo</b> · <b style="color:'+(nMiss?'#b3261e':'#159c79')+'">'+nMiss+' without</b>'+(ps.unknown.size?' · '+ps.unknown.size+' could not be checked':''):'')+'</span></div>'+
+ '<div class="table-wrap"><table class="table"><thead><tr><th>Photo</th><th>Attendance ID</th><th>Full Name</th><th>Grade</th><th>Section</th><th>ID Source</th><th>Status</th><th>Action</th></tr></thead><tbody>'+
+ rows.map(s=>{const p=photoOf(s);return '<tr><td>'+(p==='yes'?'<button class="linkbtn" data-act="previewPhoto" data-sid="'+esc(s.student_id)+'" data-name="'+esc(s.full_name)+'">✓ View</button>':p==='no'?'<span class="badge off">✗ No photo</span>':'<span class="muted small">—</span>')+'</td><td class="mono strong">'+esc(s.student_id)+'</td><td>'+esc(s.full_name)+'</td><td>'+esc(s.grade_level||'—')+'</td><td>'+esc(s.section||'—')+'</td>'+
  '<td><span class="badge '+(s.id_origin==='generated_pending_verification'?'out':'')+'">'+(s.id_origin==='generated_pending_verification'?'Temporary / Unverified':'Verified')+'</span></td>'+
  '<td><span class="badge '+(s.active?'':'off')+'">'+(s.active?'Active':'Inactive')+'</span></td>'+
- '<td><button class="linkbtn" data-act="editStudent" data-id="'+esc(s.id)+'">Review / Edit</button></td></tr>').join('')+'</tbody></table></div>'+
+ '<td><button class="linkbtn" data-act="editStudent" data-id="'+esc(s.id)+'">Review / Edit</button></td></tr>';}).join('')+'</tbody></table></div>'+
  (rows.length?'':'<div class="empty">No matching students.</div>')+'</div>';
 }
 function schoolYearsHTML(){
@@ -1031,7 +1059,7 @@ root.addEventListener('submit',async e=>{
 });
 document.addEventListener('click',async e=>{
  const nav=e.target.closest('[data-nav]');
- if(nav){state.page=nav.dataset.nav;state.mobileNav=false;state.query='';if(state.page==='live')await loadLive();if(state.page==='settings')await loadSettings();if(state.page==='corrections')await loadCorrections();if(state.page==='schoolyears')await loadData();if(state.page==='overview'&&state.recordDate!==todayPH()){state.recordDate=todayPH();await loadData();}location.hash=state.page;render();return;}
+ if(nav){state.page=nav.dataset.nav;state.mobileNav=false;state.query='';if(state.page==='live')await loadLive();if(state.page==='students')void loadPhotoStatus(true);if(state.page==='settings')await loadSettings();if(state.page==='corrections')await loadCorrections();if(state.page==='schoolyears')await loadData();if(state.page==='overview'&&state.recordDate!==todayPH()){state.recordDate=todayPH();await loadData();}location.hash=state.page;render();return;}
  const key=e.target.closest('[data-key]');
  if(key){const input=document.getElementById('studentID');if(!input)return;const value=key.dataset.key;if(value==='Clear')input.value='';else if(value==='⌫')input.value=input.value.slice(0,-1);else input.value=(input.value+value).slice(0,12);input.focus();return;}
  const b=e.target.closest('[data-act]');if(!b)return;
@@ -1089,6 +1117,8 @@ document.addEventListener('click',async e=>{
  if(act==='clearYearPreview'){state.yearPreview=null;render();}
  if(act==='export')exportCsv();
  if(act==='addStudent')studentModal(null);
+ if(act==='checkPhotos'){state.photoStatus=null;void loadPhotoStatus();return;}
+ if(act==='previewPhoto'){void previewStudentPhoto(b.dataset.sid,b.dataset.name);return;}
  if(act==='editStudent')studentModal(state.students.find(s=>s.id===b.dataset.id));
  if(act==='revokeRole')await revokeRole(b.dataset.id);
  if(act==='closeModal')document.querySelector('.modal-backdrop')?.remove();
@@ -1102,7 +1132,7 @@ document.addEventListener('keydown',e=>{
   document.querySelector('.hamb')?.focus();
  }
 });
-root.addEventListener('change',e=>{if(e.target.id==='clFile'&&e.target.files?.[0]){const f=e.target.files[0];e.target.value='';void importSexCsv(f);return;}if(e.target.id==='corrKind'){const rm=e.target.value==='REMOVE';document.getElementById('corrTimeWrap').hidden=rm;document.getElementById('corrEventWrap').hidden=!rm;document.getElementById('corrLoadBtn').hidden=!rm;const t=document.querySelector('#corrForm [name=time]');if(t)t.required=!rm;}if(e.target.id==='roleSelect'){const wrap=document.getElementById('roleClassWrap');if(wrap){wrap.hidden=e.target.value==='official';const sw=document.getElementById('roleStudentWrap');if(sw)sw.hidden=e.target.value==='official';document.getElementById('roleClassSelect').required=e.target.value==='class_mayor';}}});
+root.addEventListener('change',e=>{if(e.target.id==='photoFilter'){state.photoFilter=e.target.value;render();return;}if(e.target.id==='clFile'&&e.target.files?.[0]){const f=e.target.files[0];e.target.value='';void importSexCsv(f);return;}if(e.target.id==='corrKind'){const rm=e.target.value==='REMOVE';document.getElementById('corrTimeWrap').hidden=rm;document.getElementById('corrEventWrap').hidden=!rm;document.getElementById('corrLoadBtn').hidden=!rm;const t=document.querySelector('#corrForm [name=time]');if(t)t.required=!rm;}if(e.target.id==='roleSelect'){const wrap=document.getElementById('roleClassWrap');if(wrap){wrap.hidden=e.target.value==='official';const sw=document.getElementById('roleStudentWrap');if(sw)sw.hidden=e.target.value==='official';document.getElementById('roleClassSelect').required=e.target.value==='class_mayor';}}});
 root.addEventListener('input',e=>{
  if(e.target.id==='studentSearch'){
   state.query=e.target.value;
@@ -1113,7 +1143,7 @@ root.addEventListener('input',e=>{
 });
 window.addEventListener('hashchange',async()=>{
  const page=location.hash.slice(1);
- if(['overview','students','live','settings','corrections','masterlist','records','classes','schoolyears','officials','idcards','classlists','security'].includes(page)&&state.user&&page!==state.page){state.page=page;state.query='';if(page==='live')await loadLive();if(page==='settings')await loadSettings();if(page==='corrections')await loadCorrections();render();}
+ if(['overview','students','live','settings','corrections','masterlist','records','classes','schoolyears','officials','idcards','classlists','security'].includes(page)&&state.user&&page!==state.page){state.page=page;state.query='';if(page==='live')await loadLive();if(page==='students')void loadPhotoStatus(true);if(page==='settings')await loadSettings();if(page==='corrections')await loadCorrections();render();}
 });
 let recPoll=false;
 setInterval(async()=>{
