@@ -302,6 +302,7 @@ async function flushQueue(){
         if(isNetworkError(error))break;
         const failed=readJSON(FAILED_KEY,[]);failed.push({student_id:item.student_id,at:item.at,reason:error.message||'Rejected'});writeJSON(FAILED_KEY,failed);
       }
+      else if(data?.status==='TOO_EARLY'){const failed=readJSON(FAILED_KEY,[]);failed.push({student_id:item.student_id,at:item.at,reason:'Time OUT not open yet'});writeJSON(FAILED_KEY,failed);}
       else if(data?.status==='COOLDOWN'){const failed=readJSON(FAILED_KEY,[]);failed.push({student_id:item.student_id,at:item.at,reason:'Too early for Time OUT (cooldown)'});writeJSON(FAILED_KEY,failed);}
       q=q.slice(1);setQueue(q);
     }
@@ -590,6 +591,18 @@ async function recordAttendance(event=null,scannedId=null) {
       }
     }
     const status=result.status||'SUCCESS';
+    if(status==='TOO_EARLY'){
+      const [hh,mm]=String(result.opens_at||'').split(':').map(Number);
+      const opens=isNaN(hh)?'the set time':((hh%12)||12)+':'+String(mm).padStart(2,'0')+' '+(hh>=12?'PM':'AM');
+      appendMessage('ERROR','Time OUT is not open yet',[
+        (result.full_name||'Student')+' · '+(result.student_id||id),
+        ((result.grade_level||'')+' '+(result.section||'')).trim(),
+        'Time OUT opens at '+opens+'.',
+        'No attendance record was created.'
+      ]);
+      studentInput.value='';
+      return 'COOLDOWN';
+    }
     if(status==='COOLDOWN'){
       const t=v=>new Date(v).toLocaleTimeString('en-PH',{timeZone:'Asia/Manila',hour:'numeric',minute:'2-digit'});
       appendMessage('ERROR','Too early for Time OUT',[
