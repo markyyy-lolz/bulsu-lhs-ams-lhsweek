@@ -90,7 +90,7 @@ async function onCameraScan(raw){
   }
   const time=Date.now();
   for(const [id,stamp] of camera.lastScans){
-    if(time-stamp>120000)camera.lastScans.delete(id);
+    if(time-stamp>8000)camera.lastScans.delete(id);
   }
   // A card held in front of the camera must not generate an accidental OUT.
   if(camera.lastScans.has(studentId)){
@@ -144,8 +144,8 @@ async function startCamera(){
     });
     camera.scanner=reader;
     if(scannerPlaceholder)scannerPlaceholder.hidden=true;
-    await reader.start({facingMode:'environment'},
-      {fps:10,qrbox:document.body.classList.contains('kiosk')?((w,h)=>{const q=Math.floor(Math.min(w,h)*.75);return{width:q,height:q}}):{width:210,height:180}},
+    await reader.start(camera.camId?{deviceId:{exact:camera.camId}}:{facingMode:'environment'},
+      {fps:10,qrbox:document.body.classList.contains('kiosk')?((w,h)=>{const q=Math.max(80,Math.floor(Math.min(w,h)*.8));return{width:q,height:q}}):{width:210,height:180}},
       raw=>{void onCameraScan(raw);},()=>{});
     if(generation!==camera.generation||camera.mode!=='camera'){
       try{await reader.stop()}catch(e){}
@@ -153,6 +153,7 @@ async function startCamera(){
       return;
     }
     scannerMessage('Camera ready. Scan a classmate’s Student ID QR code or barcode.');
+    setTimeout(()=>void blackCheck(generation),2500);
   }catch(error){
     if(generation!==camera.generation)return;
     stopCamera();
@@ -161,6 +162,32 @@ async function startCamera(){
     if(cameraRetry)cameraRetry.hidden=false;
   }
 }
+// Some devices open an IR / depth / wrong camera that shows only black. Detect that and move to the next camera.
+camera.camId=null;camera.tries=0;
+async function nextCamera(auto){
+  let list=[];
+  try{list=await window.Html5Qrcode.getCameras();}catch(e){}
+  const real=(list||[]).filter(c=>!/\b(ir|infrared|depth|virtual)\b/i.test(c.label||''));
+  if(real.length)list=real;
+  if(!list.length||(auto&&list.length<2))return false;
+  const i=list.findIndex(c=>c.id===camera.camId);
+  camera.camId=list[(i+1)%list.length].id;
+  void startCamera();
+  return true;
+}
+async function blackCheck(generation){
+  if(generation!==camera.generation||camera.mode!=='camera')return;
+  const v=document.querySelector('#attendanceReader video');
+  if(!v||!v.videoWidth)return;
+  try{
+    const c=document.createElement('canvas');c.width=24;c.height=24;
+    const g=c.getContext('2d');g.drawImage(v,0,0,24,24);
+    const d=g.getImageData(0,0,24,24).data;let sum=0;for(let k=0;k<d.length;k+=4)sum+=d[k]+d[k+1]+d[k+2];
+    if(sum/(d.length/4*3)<4&&camera.tries<3){camera.tries++;await nextCamera(true);}
+    else camera.tries=0;
+  }catch(e){}
+}
+window.addEventListener('kiosk:switchcam',()=>{camera.tries=0;void nextCamera(false);});
 function selectAttendanceMethod(method){
   const next=method==='camera'?'camera':'manual';
   if(camera.mode===next && next==='manual')return;

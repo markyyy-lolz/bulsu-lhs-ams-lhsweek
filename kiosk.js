@@ -14,7 +14,7 @@
        '<span class="k-chip" id="kNet"><i></i><em style="font-style:normal">Online</em></span>'+
        '<div class="k-clock"><b id="kClock">--:--:--</b><span id="kDate"></span></div>'+
        '<button type="button" class="k-btn" id="kSound"></button>'+
-       '<button type="button" class="k-btn" id="kExit">Exit kiosk</button>'+
+       '<button type="button" class="k-btn" id="kCamSw">Switch camera</button><button type="button" class="k-btn" id="kExit">Exit kiosk</button>'+
      '</div>'+
      '<div class="k-body">'+
        '<div class="k-cam" id="kCam"><div class="k-lock" id="kLock"><div>Scanner locked</div><div style="font:600 16px Poppins,sans-serif;opacity:.85">A Class Mayor, Official or approved volunteer must sign in on this device.</div><a href="./login.html">Open sign-in ↗</a></div></div>'+
@@ -22,7 +22,7 @@
      '</div>';
     document.body.append(k);
     const f=document.createElement('div');f.id='kFlash';f.setAttribute('aria-hidden','true');document.body.append(f);
-    $('#kExit').onclick=exit;
+    $('#kExit').onclick=exit;$('#kCamSw').onclick=()=>window.dispatchEvent(new CustomEvent('kiosk:switchcam'));
     $('#kSound').onclick=()=>{soundOn=!soundOn;try{localStorage.setItem(SOUND_KEY,soundOn?'1':'0')}catch(e){}paintSound();if(soundOn){unlock();beep('in')}};
     paintSound();
   }
@@ -45,6 +45,7 @@
     else if(kind==='queued'){tone(620,0,.1);tone(620,.16,.1);}
     else{tone(180,0,.45,'sawtooth',.28);}
   }
+  const NOPHOTO='NO PHOTO ON FILE<small>Check the ID carefully</small>';
   const LABEL={in:'TIME IN',out:'TIME OUT',dup:'ALREADY SCANNED',queued:'SAVED OFFLINE',err:'NOT RECORDED'};
   const ICON={in:'✓',out:'✓',dup:'•',queued:'↻',err:'✕'};
   // o: {kind, name, sub, time, note, id}
@@ -59,7 +60,7 @@
     $('#kNote').textContent=o.note||'';
     const p=$('#kPhoto');p.classList.remove('on');p.removeAttribute('src');
     const person=kind==='in'||kind==='out'||kind==='dup';
-    $('#kPW').style.display=person?'block':'none';$('#kNP').style.display=person?'flex':'none';
+    $('#kPW').style.display=person?'block':'none';$('#kNP').style.display=person?'flex':'none';$('#kNP').innerHTML=NOPHOTO;
     if(person&&o.id){const c=cache.get(o.id);if(c){cache.delete(o.id);cache.set(o.id,c);showPhoto(c);}}
     hist.unshift({kind,name:kind==='err'?(o.note||'Not recorded'):o.name,time:o.time||'',id:o.id||null});
     if(hist.length>5)hist.pop();paintHist();
@@ -90,7 +91,7 @@
     $('#kKind').textContent='READY';$('#kName').textContent='Hold your ID QR to the camera';
     ['kSub','kTime','kNote'].forEach(i=>$('#'+i).textContent='');
     const p=$('#kPhoto');p.classList.remove('on');p.removeAttribute('src');
-    $('#kPW').style.display='none';$('#kNP').style.display='none';
+    $('#kPW').style.display='block';$('#kNP').style.display='flex';$('#kNP').innerHTML='WAITING FOR ID<small>Student photo shows here</small>';
   }
   async function photo(url,id,own){
     if(!url||!id||!document.body.classList.contains('kiosk'))return;
