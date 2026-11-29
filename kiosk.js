@@ -18,7 +18,7 @@
      '</div>'+
      '<div class="k-body">'+
        '<div class="k-cam" id="kCam"><div class="k-lock" id="kLock"><div>Scanner locked</div><div style="font:600 16px Poppins,sans-serif;opacity:.85">A Class Mayor, Official or approved volunteer must sign in on this device.</div><a href="./login.html">Open sign-in ↗</a></div></div>'+
-       '<div class="k-right"><div class="k-res idle" id="kRes"><div class="k-kind" id="kKind">READY</div><div class="k-photowrap" id="kPW"><img class="k-photo" id="kPhoto" alt=""><div class="k-nophoto" id="kNP">NO PHOTO ON FILE<small>Check the ID carefully</small></div></div><div class="k-name" id="kName">Hold your ID QR to the camera</div><div class="k-sub" id="kSub"></div><div class="k-time" id="kTime"></div><div class="k-note" id="kNote"></div></div><div class="k-hist" id="kHist" aria-label="Last scans"></div></div>'+
+       '<div class="k-right"><div class="k-res idle" id="kRes"><div class="k-photowrap" id="kPW"><img class="k-photo" id="kPhoto" alt=""><div class="k-nophoto" id="kNP">NO PHOTO ON FILE<small>Check the ID carefully</small></div></div><div class="k-kind" id="kKind">READY</div><div class="k-name" id="kName">Hold your ID QR to the camera</div><div class="k-sub" id="kSub"></div><div class="k-time" id="kTime"></div><div class="k-note" id="kNote"></div></div><div class="k-hist" id="kHist" aria-label="Last scans"></div></div>'+
      '</div>';
     document.body.append(k);
     const f=document.createElement('div');f.id='kFlash';f.setAttribute('aria-hidden','true');document.body.append(f);
