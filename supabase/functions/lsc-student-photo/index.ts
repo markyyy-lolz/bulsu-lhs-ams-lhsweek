@@ -7,8 +7,6 @@ const corsHeaders = {
   "Cache-Control": "private, no-store",
 };
 const MAX_PHOTO_BYTES = 5 * 1024 * 1024;
-const ALLOWED_MIME = new Set(["image/jpeg", "image/png", "image/webp"]);
-const EXTENSIONS = ["jpg", "jpeg", "png", "webp"];
 let cachedDriveToken: { value: string; expiresAt: number } | null = null;
 
 function jsonError(message: string, status: number) {
@@ -64,21 +62,81 @@ async function getGoogleAccessToken() {
   cachedDriveToken = { value: tokenData.access_token, expiresAt: Date.now() + Number(tokenData.expires_in || 3600) * 1000 };
   return cachedDriveToken.value;
 }
+const IMG_EXT = /\.(jpe?g|png|webp|gif|bmp|tiff?|heic|heif|avif|jfif|jpe|jp2|svg|ico|raw|dng|cr2|nef|arw)$/i;
+// Any file whose name starts with the Student ID (next char must not be another digit); any image format, or no extension.
+function matchesId(f: any, id: string) {
+  const n = String(f.name || "").trim().toLowerCase();
+  if (!n.startsWith(id)) return false;
+  const rest = n.slice(id.length);
+  if (/^[0-9]/.test(rest)) return false;
+  const mime = String(f.mimeType || "");
+  if (mime.startsWith("application/vnd.google-apps")) return false;
+  if (mime.startsWith("image/")) return true;
+  if (IMG_EXT.test(n)) return true;
+  if (!/\.[a-z0-9]{1,6}$/i.test(rest)) return true;
+  return mime === "application/octet-stream" || mime === "";
+}
+function sniff(b: Uint8Array): string | null {
+  if (b.length > 3 && b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff) return "image/jpeg";
+  if (b.length > 8 && b[0] === 0x89 && b[1] === 0x50 && b[2] === 0x4e && b[3] === 0x47) return "image/png";
+  if (b.length > 12 && b[0] === 0x52 && b[1] === 0x49 && b[2] === 0x46 && b[3] === 0x46 && b[8] === 0x57 && b[9] === 0x45 && b[10] === 0x42 && b[11] === 0x50) return "image/webp";
+  return null;
+}
+// Speed: warm per-instance caches (file lookups + final photo bytes). Auth is always checked before anything is served.
+const SMALL = 350 * 1024;           // originals up to this size are used as-is; bigger ones use a small Drive thumbnail
+const fileCache = new Map<string, { list: any[]; t: number }>();
+const photoCache = new Map<string, { bytes: ArrayBuffer; mime: string; t: number }>();
+const FILE_TTL = 30 * 60_000, PHOTO_TTL = 60 * 60_000;
+function trim(m: Map<string, any>, max: number) { while (m.size > max) m.delete(m.keys().next().value as string); }
+
 async function findDrivePhoto(token: string, folderId: string, studentId: string) {
-  const safeFolder = folderId;
-  const nameQuery = EXTENSIONS.map((ext) => "name = '" + studentId + "." + ext + "'").join(" or ");
+  const key = folderId + ":" + studentId, hit = fileCache.get(key);
+  if (hit && Date.now() - hit.t < FILE_TTL) return hit.list;
   const url = new URL("https://www.googleapis.com/drive/v3/files");
   url.search = new URLSearchParams({
-    q: "'" + safeFolder + "' in parents and trashed = false and (" + nameQuery + ")",
-    pageSize: "10", orderBy: "modifiedTime desc", fields: "files(id,name,mimeType,size)",
+    q: "'" + folderId + "' in parents and trashed = false and name contains '" + studentId + "'",
+    pageSize: "30", orderBy: "modifiedTime desc", fields: "files(id,name,mimeType,size,thumbnailLink)",
     supportsAllDrives: "true", includeItemsFromAllDrives: "true",
   }).toString();
   const response = await fetch(url, { headers: { Authorization: "Bearer " + token } });
   if (!response.ok) throw new Error("Google Drive search failed");
   const data = await response.json();
-  const file = (data.files || []).find((item: any) => ALLOWED_MIME.has(item.mimeType));
-  if (!file || Number(file.size || 0) > MAX_PHOTO_BYTES) return null;
-  return file;
+  const list = (data.files || []).filter((f: any) => matchesId(f, studentId));
+  const rank = (f: any) => (String(f.mimeType || "").startsWith("image/") ? 0 : 1);
+  list.sort((a: any, b: any) => rank(a) - rank(b));
+  if (list.length) { fileCache.set(key, { list, t: Date.now() }); trim(fileCache, 800); }
+  return list;
+}
+async function thumb(token: string, file: any) {
+  if (!file.thumbnailLink) return null;
+  const t = String(file.thumbnailLink).replace(/=s\d+$/, "") + "=s640";
+  const r = await fetch(t, { headers: { Authorization: "Bearer " + token } });
+  if (!r.ok) return null;
+  const mime = r.headers.get("Content-Type")?.split(";")[0] || "image/jpeg";
+  const bytes = await r.arrayBuffer();
+  return /^image\//.test(mime) && bytes.byteLength ? { bytes, mime } : null;
+}
+async function original(token: string, file: any) {
+  const d = new URL("https://www.googleapis.com/drive/v3/files/" + encodeURIComponent(file.id));
+  d.searchParams.set("alt", "media"); d.searchParams.set("supportsAllDrives", "true");
+  const r = await fetch(d, { headers: { Authorization: "Bearer " + token } });
+  if (!r.ok) return null;
+  const bytes = await r.arrayBuffer();
+  const mime = sniff(new Uint8Array(bytes));
+  return mime && bytes.byteLength && bytes.byteLength <= MAX_PHOTO_BYTES ? { bytes, mime } : null;
+}
+async function loadDrivePhoto(token: string, file: any) {
+  const size = Number(file.size || 0);
+  if (size > SMALL) { const t = await thumb(token, file); if (t) return t; }   // big file: small thumbnail is much faster
+  if (!size || size <= MAX_PHOTO_BYTES) { const o = await original(token, file); if (o) return o; }
+  return await thumb(token, file);                                              // e.g. HEIC
+}
+async function findAndLoad(token: string, folderId: string, studentId: string) {
+  for (const f of await findDrivePhoto(token, folderId, studentId)) {
+    const img = await loadDrivePhoto(token, f);
+    if (img) return img;
+  }
+  return null;
 }
 
 Deno.serve(async (request: Request) => {
@@ -92,55 +150,55 @@ Deno.serve(async (request: Request) => {
   if (!url || !anon || !serviceRole) return jsonError("Photo service is not configured", 503);
 
   try {
-    const caller = createClient(url, anon, {
-      global: { headers: { Authorization: authorization } },
-      auth: { persistSession: false, autoRefreshToken: false },
-    });
-    const { data: userData, error: userError } = await caller.auth.getUser();
-    if (userError || !userData.user) return jsonError("Sign in required", 401);
-    const { data: access, error: accessError } = await caller.rpc("lsc_attendance_access");
-    if (accessError || access?.authorized !== true) return jsonError("Not authorized", 403);
-
     let body: { student_id?: string };
     try { body = await request.json(); } catch { return jsonError("Invalid request", 400); }
     const studentId = String(body.student_id || "").trim();
     if (!/^[0-9]{7,12}$/.test(studentId)) return jsonError("Invalid Student ID", 400);
 
+    const caller = createClient(url, anon, {
+      global: { headers: { Authorization: authorization } },
+      auth: { persistSession: false, autoRefreshToken: false },
+    });
     const admin = createClient(url, serviceRole, { auth: { persistSession: false, autoRefreshToken: false } });
-    const { data: student, error: studentError } = await admin
-      .from("lsc_students").select("id, student_id, class_id, active")
-      .eq("student_id", studentId).eq("active", true).maybeSingle();
-    if (studentError || !student) return jsonError("Student photo not found", 404);
+    // All independent lookups run at the same time instead of one after another.
+    const [userRes, accessRes, studentRes, tokenRes] = await Promise.all([
+      caller.auth.getUser(),
+      caller.rpc("lsc_attendance_access"),
+      admin.from("lsc_students").select("id, student_id, class_id, active, lsc_classes(photo_folder_id)")
+        .eq("student_id", studentId).eq("active", true).maybeSingle(),
+      getGoogleAccessToken().then((v) => ({ v }), (e) => ({ e })),
+    ]);
+    if (userRes.error || !userRes.data.user) return jsonError("Sign in required", 401);
+    const access = accessRes.data;
+    if (accessRes.error || access?.authorized !== true) return jsonError("Not authorized", 403);
+    const student: any = studentRes.data;
+    if (studentRes.error || !student) return jsonError("Student photo not found", 404);
     if (access.scope !== "whole_school" &&
         (access.scope !== "assigned_class" || access.class_id !== student.class_id)) {
       return jsonError("Student is outside your authorized class", 403);
     }
-    const { data: classRow, error: classError } = await admin
-      .from("lsc_classes").select("photo_folder_id").eq("id", student.class_id).maybeSingle();
-    const folderId = String(classRow?.photo_folder_id || "").trim();
-    if (classError || !/^[A-Za-z0-9_-]{10,}$/.test(folderId)) return jsonError("Photo folder not configured", 404);
+    const cls = Array.isArray(student.lsc_classes) ? student.lsc_classes[0] : student.lsc_classes;
+    const folderId = String(cls?.photo_folder_id || "").trim();
+    if (!/^[A-Za-z0-9_-]{10,}$/.test(folderId)) return jsonError("Photo folder not configured", 404);
 
-    const token = await getGoogleAccessToken();
-    const file = await findDrivePhoto(token, folderId, studentId);
-    if (!file) return jsonError("Student photo not found", 404);
-    const download = new URL("https://www.googleapis.com/drive/v3/files/" + encodeURIComponent(file.id));
-    download.searchParams.set("alt", "media");
-    download.searchParams.set("supportsAllDrives", "true");
-    const imageResponse = await fetch(download, { headers: { Authorization: "Bearer " + token } });
-    if (!imageResponse.ok) return jsonError("Student photo could not be loaded", 404);
-    const mime = imageResponse.headers.get("Content-Type")?.split(";")[0] || file.mimeType;
-    if (!ALLOWED_MIME.has(mime)) return jsonError("Unsupported photo format", 415);
-    const bytes = await imageResponse.arrayBuffer();
-    if (!bytes.byteLength || bytes.byteLength > MAX_PHOTO_BYTES) return jsonError("Photo exceeds 5 MB", 413);
-    return new Response(bytes, {
+    const cached = photoCache.get(studentId);
+    let img: { bytes: ArrayBuffer; mime: string } | null = null;
+    if (cached && Date.now() - cached.t < PHOTO_TTL) img = cached;
+    else {
+      if ("e" in tokenRes) throw (tokenRes as any).e;
+      img = await findAndLoad((tokenRes as any).v, folderId, studentId);
+      if (img) { photoCache.set(studentId, { ...img, t: Date.now() }); trim(photoCache, 120); }
+    }
+    if (!img) return jsonError("Student photo not found", 404);
+    return new Response(img.bytes, {
       status: 200,
       headers: {
-        ...corsHeaders, "Content-Type": mime, "Content-Length": String(bytes.byteLength),
+        ...corsHeaders, "Content-Type": img.mime, "Content-Length": String(img.bytes.byteLength),
         "X-Content-Type-Options": "nosniff",
       },
     });
   } catch (error) {
-    console.error("Student photo request failed:", error?.message || "Unknown error");
+    console.error("Student photo request failed:", (error as Error)?.message || "Unknown error");
     return jsonError("Photo service is temporarily unavailable", 502);
   }
 });
