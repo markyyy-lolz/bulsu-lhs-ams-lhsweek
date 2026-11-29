@@ -194,7 +194,7 @@ function recordsHTML(){
  const rows=state.logs.filter(x=>{let s=getStudent(x);return !q||(s.full_name||'').toLowerCase().includes(q)||(s.student_id||'').includes(q);});
  const yearField=state.role==='official'?'<label class="field">School year<select name="school_year_id">'+state.schoolYears.map(y=>'<option value="'+esc(y.id)+'"'+(y.id===state.recordSchoolYearId?' selected':'')+'>'+esc(y.label)+' · '+esc(y.status)+'</option>').join('')+'</select></label>':'';
  return header('Attendance Records','Review daily attendance by date and school year. Historical records use saved student and class details.', '<span class="muted small" style="margin-right:10px">● Live · updates every 5 seconds</span><button class="btn btn-secondary" data-act="refresh">↻ Refresh</button>')+
- '<div class="card pad"><form id="filterForm" class="toolbar">'+yearField+'<label class="field">School date (PHT)<input type="date" name="date" id="dateField" value="'+esc(state.recordDate)+'" required></label><label class="field search">Search student<input type="search" name="search" id="recordSearch" placeholder="Student ID or name" value="'+esc(state.query)+'"></label><button type="submit" class="btn">Apply</button><button type="button" data-act="export" class="btn btn-secondary">↓ Export CSV</button></form><div class="section-title"><h3>Attendance Log</h3><span class="muted small">'+rows.length+' displayed · up to 1,000 records per date</span></div>'+logTable(rows)+'</div>';
+ '<div class="card pad"><form id="filterForm" class="toolbar">'+yearField+'<label class="field">School date (PHT)<input type="date" name="date" id="dateField" value="'+esc(state.recordDate)+'" required></label><label class="field search">Search student<input type="search" name="search" id="recordSearch" placeholder="Student ID or name" value="'+esc(state.query)+'"></label><button type="submit" class="btn">Apply</button><button type="button" data-act="export" class="btn btn-secondary">↓ Export CSV</button></form><div class="toolbar" style="margin-top:10px;align-items:flex-end"><label class="field">Section report (PDF)<select id="arScope">'+classListScopeOptions(state.students.filter(x=>x.active))+'</select></label><button type="button" class="btn btn-secondary" data-act="arGenerate">↓ Attendance per section (PDF)</button><span class="muted small">Uses the school date above.</span></div><div class="section-title"><h3>Attendance Log</h3><span class="muted small">'+rows.length+' displayed · up to 1,000 records per date</span></div>'+logTable(rows)+'</div>';
 }
 function masterlistHTML(){
  if(state.role!=='class_mayor')return '<div class="notice">This page is for Class Mayors. LSC Officials can use the Student Directory.</div>';
@@ -517,6 +517,61 @@ function generateClassLists(){
   '.ft{position:absolute;left:13mm;right:13mm;bottom:7mm;display:flex;justify-content:space-between;font-size:7.5pt;color:#555;border-top:.3mm solid #c9d3e6;padding-top:2mm}';
  const html='<!doctype html><html><head><meta charset="utf-8"><title>LHS Class Lists</title><link rel="preconnect" href="https://fonts.googleapis.com"><link href="https://fonts.googleapis.com/css2?family=Poppins:wght@400;600;700;800&display=swap" rel="stylesheet"><style>'+css+'</style></head><body><div class="bar"><span>'+keys.length+' class'+(keys.length===1?'':'es')+' · '+pages.length+' page'+(pages.length===1?'':'s')+' · 8.5 × 13 in, margins None'+(anyUnset?' · <b style="color:#ffb4ae">'+anyUnset+' student(s) have no sex recorded</b>':'')+'</span><button id="pb">Print / Save as PDF</button></div>'+pages.join('')+'<script>document.getElementById("pb").onclick=function(){window.print()};<\/script></body></html>';
  w.document.open();w.document.write(html);w.document.close();
+}
+
+
+async function generateAttendanceReport(){
+ const sel=document.getElementById('arScope')?.value||'all';
+ const w=window.open('about:blank','_blank');
+ if(!w){toast('Pop-up blocked. Allow pop-ups for this site, then try again.',true);return;}
+ w.document.write('<p style="font:16px system-ui;padding:24px">Preparing attendance report…</p>');
+ try{
+  const act=state.students.filter(x=>x.active);
+  let keys=[...new Set(act.map(x=>x.grade_level+'|'+x.section))].sort((a,b)=>gnum(a)-gnum(b)||a.localeCompare(b));
+  if(sel.startsWith('g:'))keys=keys.filter(k=>k.split('|')[0]===sel.slice(2));else if(sel.startsWith('c:'))keys=keys.filter(k=>k===sel.slice(2));
+  if(!keys.length){w.close();return toast('No students in that selection.',true);}
+  const noYear='00000000-0000-0000-0000-000000000000',date=state.recordDate;
+  const ev=[];
+  if(state.demo)(state.logs||[]).slice().reverse().forEach(l=>ev.push({student_id:l.student_id,event_type:l.event_type,recorded_at:l.recorded_at}));
+  else for(let from=0;;from+=1000){
+   const r=await sb.from('lsc_attendance_events').select('student_id,event_type,recorded_at').eq('event_date',date).eq('school_year_id',state.recordSchoolYearId||state.activeSchoolYearId||noYear).order('recorded_at',{ascending:true}).range(from,from+999);
+   if(r.error)throw r.error;ev.push(...(r.data||[]));if((r.data||[]).length<1000)break;
+  }
+  let cutoff='';
+  if(state.demo)cutoff='07:30';else if(state.role==='official'){const g=await sb.rpc('lsc_get_settings');cutoff=g.data?.late_cutoff||'';}
+  const hm=v=>new Intl.DateTimeFormat('en-GB',{timeZone:'Asia/Manila',hour:'2-digit',minute:'2-digit',hour12:false}).format(new Date(v));
+  const t12=v=>{const [h,m]=hm(v).split(':').map(Number);return ((h%12)||12)+':'+String(m).padStart(2,'0')+' '+(h>=12?'PM':'AM');};
+  const by=new Map();
+  ev.forEach(e=>{const o=by.get(e.student_id)||{in:null,out:null};if(e.event_type==='IN'&&!o.in)o.in=e.recorded_at;if(e.event_type==='OUT')o.out=e.recorded_at;by.set(e.student_id,o);});
+  const nm=x=>{const n=String(x.full_name||''),i=n.indexOf(',');return i<0?'<b>'+esc(n.toUpperCase())+'</b>':'<b>'+esc(n.slice(0,i).trim().toUpperCase())+'</b>, '+esc(n.slice(i+1).trim());};
+  const PER=42,pages=[],pretty=new Intl.DateTimeFormat('en-PH',{timeZone:'Asia/Manila',dateStyle:'full'}).format(new Date(date+'T12:00:00+08:00'));
+  const tot={p:0,l:0,a:0,n:0};
+  keys.forEach(k=>{
+   const [g,sec]=k.split('|'),cls=state.classes.find(c=>c.grade_level===g&&c.section===sec);
+   const all=act.filter(x=>x.grade_level===g&&x.section===sec).sort((a,b)=>a.full_name.toUpperCase().localeCompare(b.full_name.toUpperCase()));
+   const rows=all.map(x=>{const o=by.get(x.id)||{};const late=!!(o.in&&cutoff&&hm(o.in)>cutoff);return {x,o,st:o.in?(late?'LATE':'PRESENT'):'ABSENT'};});
+   const c={p:rows.filter(r=>r.st==='PRESENT').length,l:rows.filter(r=>r.st==='LATE').length,a:rows.filter(r=>r.st==='ABSENT').length};
+   tot.p+=c.p;tot.l+=c.l;tot.a+=c.a;tot.n+=rows.length;
+   const n=Math.max(1,Math.ceil(rows.length/PER));
+   const head='<div class="hd"><div><div class="sch">BULACAN STATE UNIVERSITY · LABORATORY HIGH SCHOOL</div><div class="ttl">ATTENDANCE REPORT</div><div class="dt">'+esc(pretty)+'</div></div><div class="cl"><b>'+esc(g)+' · '+esc(sec)+'</b><span>'+esc(state.activeSchoolYearLabel||'')+(cls?.adviser_name?' · Adviser: '+esc(cls.adviser_name):'')+'</span></div></div>';
+   for(let p=0;p<n;p++){
+    const part=rows.slice(p*PER,(p+1)*PER),last=p===n-1;
+    pages.push('<section class="pg">'+head+'<table><thead><tr><th class="c">#</th><th>Student</th><th>ID</th><th class="c">Time IN</th><th class="c">Time OUT</th><th class="c">Status</th></tr></thead><tbody>'+
+     part.map((r,i)=>'<tr class="'+r.st.toLowerCase()+'"><td class="c">'+(p*PER+i+1)+'</td><td>'+nm(r.x)+'</td><td class="id">'+esc(r.x.student_id)+'</td><td class="c">'+(r.o.in?t12(r.o.in):'—')+'</td><td class="c">'+(r.o.out?t12(r.o.out):'—')+'</td><td class="c st">'+r.st+'</td></tr>').join('')+'</tbody></table>'+
+     '<div class="ft"><span>Present '+c.p+' · Late '+c.l+' · Absent '+c.a+' · <b>Total '+rows.length+'</b>'+(rows.length?' · Attendance '+Math.round((c.p+c.l)/rows.length*100)+'%':'')+'</span><span>'+(cutoff?'Late after '+esc(cutoff)+' · ':'')+'Printed '+esc(new Intl.DateTimeFormat('en-PH',{timeZone:'Asia/Manila',dateStyle:'medium',timeStyle:'short'}).format(new Date()))+(n>1?' · page '+(p+1)+' of '+n:'')+'</span></div></section>');
+   }
+  });
+  const css='@page{size:8.5in 13in;margin:0}*{box-sizing:border-box}body{margin:0;background:#dfe5ef;font-family:Poppins,system-ui,sans-serif;color:#111;-webkit-print-color-adjust:exact;print-color-adjust:exact}'+
+   '.bar{position:sticky;top:0;z-index:9;display:flex;gap:12px;align-items:center;justify-content:center;padding:12px;background:#0d1b33;color:#fff;font-size:14px}.bar button{background:#e3a21a;border:0;border-radius:10px;padding:10px 20px;font:700 14px Poppins,sans-serif;cursor:pointer}'+
+   '.pg{position:relative;width:8.5in;height:13in;margin:16px auto;background:#fff;padding:14mm 13mm 16mm;page-break-after:always;break-after:page;overflow:hidden}'+
+   '@media print{body{background:#fff}.bar{display:none}.pg{margin:0}.pg:last-child{page-break-after:auto;break-after:auto}}'+
+   '.hd{display:flex;justify-content:space-between;align-items:flex-end;border-bottom:.8mm solid #1f3a6b;padding-bottom:3mm;margin-bottom:4mm}.sch{font-size:7.5pt;font-weight:600;letter-spacing:.6px;color:#1f3a6b}.ttl{font-size:17pt;font-weight:800;letter-spacing:1px}.dt{font-size:9pt;color:#444}.cl{text-align:right}.cl b{display:block;font-size:15pt;color:#1f3a6b}.cl span{font-size:8pt;color:#555}'+
+   'table{width:100%;border-collapse:collapse;font-size:8.6pt}th{background:#1f3a6b;color:#fff;padding:1.6mm 2mm;text-align:left;font-size:8pt;letter-spacing:.5px}td{padding:0 2mm;height:6.3mm;border-bottom:.2mm solid #e3e8f1;white-space:nowrap}.c{text-align:center}.id{font-size:7pt;color:#8a94a8}.st{font-weight:700;font-size:7.6pt;letter-spacing:.4px}'+
+   'tr.present .st{color:#0d7a5a}tr.late .st{color:#b36b00}tr.late{background:#fff7e6}tr.absent .st{color:#b3261e}tr.absent{background:#fdeceb}'+
+   '.ft{position:absolute;left:13mm;right:13mm;bottom:7mm;display:flex;justify-content:space-between;font-size:7.5pt;color:#555;border-top:.3mm solid #c9d3e6;padding-top:2mm}';
+  const html='<!doctype html><html><head><meta charset="utf-8"><title>LHS Attendance '+esc(date)+'</title><link rel="preconnect" href="https://fonts.googleapis.com"><link href="https://fonts.googleapis.com/css2?family=Poppins:wght@400;600;700;800&display=swap" rel="stylesheet"><style>'+css+'</style></head><body><div class="bar"><span>'+esc(date)+' · '+keys.length+' section'+(keys.length===1?'':'s')+' · '+pages.length+' page'+(pages.length===1?'':'s')+' · Present '+tot.p+' · Late '+tot.l+' · Absent '+tot.a+' · 8.5 × 13 in, margins None</span><button id="pb">Print / Save as PDF</button></div>'+pages.join('')+'<script>document.getElementById("pb").onclick=function(){window.print()}<\/script></body></html>';
+  w.document.open();w.document.write(html);w.document.close();
+ }catch(e){try{w.close()}catch(_){}toast('Could not build the report: '+(e.message||e),true);}
 }
 
 function showPanel(title,html){
@@ -1002,6 +1057,7 @@ document.addEventListener('click',async e=>{
  if(act==='linkedChats'){await showLinkedChats();return;}
  if(act==='mayorCheckins'){await showMayorCheckins();return;}
  if(act==='clGenerate'){generateClassLists();return;}
+ if(act==='arGenerate'){generateAttendanceReport();return;}
  if(act==='clTemplate'){downloadSexTemplate();return;}
  if(act==='refreshLive'){await loadLive();render();}
  if(act==='tgLink'){await makeTgLink();render();}
