@@ -403,25 +403,35 @@ let activeArrivalPhotoUrl=null;
 function releaseArrivalPhotoUrl() {
   if(activeArrivalPhotoUrl){URL.revokeObjectURL(activeArrivalPhotoUrl);activeArrivalPhotoUrl=null;}
 }
+const photoBlobs=new Map(); // id -> {p:Promise<Blob|null>, t:ms}; lets the photo download run while the attendance RPC is still saving
+function fetchPhotoBlob(id){
+  const hit=photoBlobs.get(id);
+  if(hit&&Date.now()-hit.t<120000)return hit.p;
+  const p=(async()=>{
+    try{
+      const {data:{session},error:sessionError}=await client.auth.getSession();
+      if(sessionError||!session?.access_token)return null;
+      const response=await fetch(SUPABASE_URL+'/functions/v1/lsc-student-photo',{
+        method:'POST',
+        headers:{apikey:SUPABASE_PUBLISHABLE_KEY,Authorization:'Bearer '+session.access_token,'Content-Type':'application/json'},
+        body:JSON.stringify({student_id:id}),cache:'no-store'
+      });
+      if(!response.ok)return null;
+      const blob=await response.blob();
+      if(!/^image\/(jpeg|png|webp)$/.test(blob.type)||!blob.size||blob.size>5*1024*1024)return null;
+      return blob;
+    }catch(error){console.warn('Student photo unavailable; showing placeholder.');return null;}
+  })();
+  photoBlobs.set(id,{p,t:Date.now()});
+  p.then(b=>{if(!b)photoBlobs.delete(id);});
+  while(photoBlobs.size>30){photoBlobs.delete(photoBlobs.keys().next().value);}
+  return p;
+}
 async function loadStudentPhotoUrl(studentId) {
   const id=String(studentId||'').trim();
   if(!/^[0-9]{7,12}$/.test(id)||state.demo)return null;
-  try {
-    const {data:{session},error:sessionError}=await client.auth.getSession();
-    if(sessionError||!session?.access_token)return null;
-    const response=await fetch(SUPABASE_URL+'/functions/v1/lsc-student-photo',{
-      method:'POST',
-      headers:{apikey:SUPABASE_PUBLISHABLE_KEY,Authorization:'Bearer '+session.access_token,'Content-Type':'application/json'},
-      body:JSON.stringify({student_id:id}),cache:'no-store'
-    });
-    if(!response.ok)return null;
-    const blob=await response.blob();
-    if(!/^image\/(jpeg|png|webp)$/.test(blob.type)||!blob.size||blob.size>5*1024*1024)return null;
-    return URL.createObjectURL(blob);
-  } catch(error) {
-    console.warn('Student photo unavailable; showing placeholder.');
-    return null;
-  }
+  const blob=await fetchPhotoBlob(id);
+  return blob?URL.createObjectURL(blob):null;
 }
 function attachArrivalPhoto(card,url,studentName) {
   if(!card?.isConnected||!url){if(url)URL.revokeObjectURL(url);return;}
@@ -533,6 +543,7 @@ async function recordAttendance(event=null,scannedId=null) {
       let queued=null;
       if(!navigator.onLine)queued=queueScan(id);
       else{
+        void loadStudentPhotoUrl(id).then(u=>{if(u)URL.revokeObjectURL(u)});
         const {data,error}=await client.rpc('lsc_record_attendance',{p_student_id:id});
         if(error&&isNetworkError(error))queued=queueScan(id);
         else if(error)throw error;
