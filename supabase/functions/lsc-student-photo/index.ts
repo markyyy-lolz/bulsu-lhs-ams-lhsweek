@@ -14,6 +14,9 @@ function jsonError(message: string, status: number) {
     status, headers: { ...corsHeaders, "Content-Type": "application/json" },
   });
 }
+function jsonResponse(obj: unknown) {
+  return new Response(JSON.stringify(obj), { status: 200, headers: { ...corsHeaders, "Content-Type": "application/json" } });
+}
 function toBase64Url(value: string | Uint8Array): string {
   const bytes = typeof value === "string" ? new TextEncoder().encode(value) : value;
   let binary = "";
@@ -150,16 +153,53 @@ Deno.serve(async (request: Request) => {
   if (!url || !anon || !serviceRole) return jsonError("Photo service is not configured", 503);
 
   try {
-    let body: { student_id?: string };
+    let body: { student_id?: string; action?: string };
     try { body = await request.json(); } catch { return jsonError("Invalid request", 400); }
+    const roster = body.action === "roster";
     const studentId = String(body.student_id || "").trim();
-    if (!/^[0-9]{7,12}$/.test(studentId)) return jsonError("Invalid Student ID", 400);
+    if (!roster && !/^[0-9]{7,12}$/.test(studentId)) return jsonError("Invalid Student ID", 400);
 
     const caller = createClient(url, anon, {
       global: { headers: { Authorization: authorization } },
       auth: { persistSession: false, autoRefreshToken: false },
     });
     const admin = createClient(url, serviceRole, { auth: { persistSession: false, autoRefreshToken: false } });
+    if (roster) {
+      // Warm-up for the kiosk: one Drive listing per class fills the file cache, and the ids tell the client what to preload.
+      const [u, acc, tok] = await Promise.all([
+        caller.auth.getUser(), caller.rpc("lsc_attendance_access"),
+        getGoogleAccessToken().then((v) => ({ v }), (e) => ({ e })),
+      ]);
+      if (u.error || !u.data.user) return jsonError("Sign in required", 401);
+      if (acc.error || acc.data?.authorized !== true) return jsonError("Not authorized", 403);
+      if (acc.data.scope !== "assigned_class" || !acc.data.class_id) return jsonResponse({ ids: [] });
+      const [stu, cls] = await Promise.all([
+        admin.from("lsc_students").select("student_id").eq("class_id", acc.data.class_id).eq("active", true).limit(200),
+        admin.from("lsc_classes").select("photo_folder_id").eq("id", acc.data.class_id).maybeSingle(),
+      ]);
+      const ids: string[] = (stu.data || []).map((r: any) => String(r.student_id));
+      const folder = String(cls.data?.photo_folder_id || "").trim();
+      if (!("e" in tok) && /^[A-Za-z0-9_-]{10,}$/.test(folder) && ids.length) {
+        try {
+          const lu = new URL("https://www.googleapis.com/drive/v3/files");
+          lu.search = new URLSearchParams({
+            q: "'" + folder + "' in parents and trashed = false", pageSize: "1000",
+            fields: "files(id,name,mimeType,size,thumbnailLink)", supportsAllDrives: "true", includeItemsFromAllDrives: "true",
+          }).toString();
+          const lr = await fetch(lu, { headers: { Authorization: "Bearer " + (tok as any).v } });
+          if (lr.ok) {
+            const files: any[] = (await lr.json()).files || [];
+            for (const id of ids) {
+              const list = files.filter((f) => matchesId(f, id));
+              list.sort((x, y) => (String(x.mimeType || "").startsWith("image/") ? 0 : 1) - (String(y.mimeType || "").startsWith("image/") ? 0 : 1));
+              if (list.length) fileCache.set(folder + ":" + id, { list, t: Date.now() });
+            }
+            trim(fileCache, 800);
+          }
+        } catch (_) { /* warm-up only */ }
+      }
+      return jsonResponse({ ids });
+    }
     // All independent lookups run at the same time instead of one after another.
     const [userRes, accessRes, studentRes, tokenRes] = await Promise.all([
       caller.auth.getUser(),

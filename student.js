@@ -435,7 +435,7 @@ function releaseArrivalPhotoUrl() {
 const photoBlobs=new Map(); // id -> {p:Promise<Blob|null>, t:ms}; lets the photo download run while the attendance RPC is still saving
 function fetchPhotoBlob(id){
   const hit=photoBlobs.get(id);
-  if(hit&&Date.now()-hit.t<120000)return hit.p;
+  if(hit&&Date.now()-hit.t<1800000)return hit.p;
   const p=(async()=>{
     try{
       const {data:{session},error:sessionError}=await client.auth.getSession();
@@ -453,8 +453,26 @@ function fetchPhotoBlob(id){
   })();
   photoBlobs.set(id,{p,t:Date.now()});
   p.then(b=>{if(!b)photoBlobs.delete(id);});
-  while(photoBlobs.size>30){photoBlobs.delete(photoBlobs.keys().next().value);}
+  while(photoBlobs.size>120){photoBlobs.delete(photoBlobs.keys().next().value);}
   return p;
+}
+
+// Kiosk warm-up: ask the server for this class's student ids (it also warms its Drive lookups), then download their photos in the background.
+let preloadedAt=0;
+async function preloadClassPhotos(){
+  if(state.demo||Date.now()-preloadedAt<600000||!navigator.onLine)return;
+  preloadedAt=Date.now();
+  try{
+    const {data:{session}}=await client.auth.getSession();
+    if(!session?.access_token)return;
+    const r=await fetch(SUPABASE_URL+'/functions/v1/lsc-student-photo',{method:'POST',
+      headers:{apikey:SUPABASE_PUBLISHABLE_KEY,Authorization:'Bearer '+session.access_token,'Content-Type':'application/json'},
+      body:JSON.stringify({action:'roster'}),cache:'no-store'});
+    if(!r.ok)return;
+    const ids=((await r.json()).ids||[]).filter(i=>/^[0-9]{7,12}$/.test(i));
+    let n=0;
+    await Promise.all(Array.from({length:3},async()=>{while(n<ids.length){const id=ids[n++];await fetchPhotoBlob(id);}}));
+  }catch(e){preloadedAt=0;}
 }
 async function loadStudentPhotoUrl(studentId) {
   const id=String(studentId||'').trim();
@@ -812,7 +830,7 @@ async function selfieGate(){
   q('#sgRetake').onclick=()=>{jpeg=null;img.hidden=true;vid.hidden=false;q('#sgTips').hidden=false;q('#sgSnap').hidden=false;q('#sgSkip').hidden=false;q('#sgRetake').hidden=true;q('#sgUse').hidden=true;q('#sgTitle').textContent='Confirm it\'s you';msg.textContent='Take a quick selfie before opening attendance.';};
   q('#sgUse').onclick=()=>{if(jpeg)finish(jpeg,null);};
 }
-window.addEventListener('kiosk:enter',()=>{camera.mode='manual';selectAttendanceMethod('camera');updateClock();});
+window.addEventListener('kiosk:enter',()=>{void preloadClassPhotos();camera.mode='manual';selectAttendanceMethod('camera');updateClock();});
 window.addEventListener('kiosk:exit',()=>{selectAttendanceMethod('manual');});
 window.addEventListener('kiosk:id',e=>{if(!state.busy)void recordAttendance(null,e.detail);});
 updateClock();setInterval(updateClock,1000);
