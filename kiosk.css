@@ -79,14 +79,6 @@ body.kiosk #kiosk .student-header{visibility:visible}
 .k-btn{background:#ffffff10;border-color:#ffffff26;border-radius:14px}
 .k-body{grid-template-columns:minmax(0,.78fr) minmax(0,1.22fr);gap:22px;padding:22px 24px 24px}
 .k-cam{border-radius:28px;background:#050b17;border:1px solid #ffffff1c;box-shadow:0 18px 50px #0007}
-.k-cam .scanner-frame{position:relative}
-.k-cam .scanner-frame::after{content:"";position:absolute;inset:12%;pointer-events:none;border-radius:22px;
- background:
-  linear-gradient(#fff,#fff) top left/42px 5px,linear-gradient(#fff,#fff) top left/5px 42px,
-  linear-gradient(#fff,#fff) top right/42px 5px,linear-gradient(#fff,#fff) top right/5px 42px,
-  linear-gradient(#fff,#fff) bottom left/42px 5px,linear-gradient(#fff,#fff) bottom left/5px 42px,
-  linear-gradient(#fff,#fff) bottom right/42px 5px,linear-gradient(#fff,#fff) bottom right/5px 42px;
- background-repeat:no-repeat;opacity:.85}
 .k-cam .scanner-status{background:#ffffff0d;border-top:1px solid #ffffff12}
 .k-res{border-radius:32px;border:1px solid #ffffff1f;background:#ffffff0d;box-shadow:0 18px 50px #0006;justify-content:center;gap:clamp(8px,1.6vh,18px)}
 .k-res.idle{background:#ffffff0a;color:#c3d3f2}
@@ -107,3 +99,5 @@ body.kiosk #kiosk .student-header{visibility:visible}
 .k-photowrap{width:auto;height:clamp(120px,min(37vh,30vw),440px);flex:0 1 auto;min-height:0}
 .k-res{padding:clamp(14px,2.4vh,32px)}
 @media (orientation:portrait),(max-width:820px){.k-body{grid-template-rows:minmax(0,.55fr) minmax(0,1.45fr)}.k-photowrap{width:auto;height:clamp(90px,22vh,300px)}.k-res .k-kind{font-size:15px;padding:6px 18px;margin-top:-14px}.k-res .k-name{font-size:clamp(22px,7vw,40px)}.k-res .k-time{font-size:20px;padding:2px 14px}.k-top{flex-wrap:wrap;gap:6px;padding:8px 14px}}
+
+.k-res.idle .k-photowrap{opacity:.9}.k-res.idle .k-nophoto{border-style:dashed;border-width:4px;background:#ffffff0d;box-shadow:none;color:#9fb4dc}

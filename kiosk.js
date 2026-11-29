@@ -45,6 +45,7 @@
     else if(kind==='queued'){tone(620,0,.1);tone(620,.16,.1);}
     else{tone(180,0,.45,'sawtooth',.28);}
   }
+  const NOPHOTO='NO PHOTO ON FILE<small>Check the ID carefully</small>';
   const LABEL={in:'TIME IN',out:'TIME OUT',dup:'ALREADY SCANNED',queued:'SAVED OFFLINE',err:'NOT RECORDED'};
   const ICON={in:'✓',out:'✓',dup:'•',queued:'↻',err:'✕'};
   // o: {kind, name, sub, time, note, id}
@@ -59,7 +60,7 @@
     $('#kNote').textContent=o.note||'';
     const p=$('#kPhoto');p.classList.remove('on');p.removeAttribute('src');
     const person=kind==='in'||kind==='out'||kind==='dup';
-    $('#kPW').style.display=person?'block':'none';$('#kNP').style.display=person?'flex':'none';
+    $('#kPW').style.display=person?'block':'none';$('#kNP').style.display=person?'flex':'none';$('#kNP').innerHTML=NOPHOTO;
     if(person&&o.id){const c=cache.get(o.id);if(c){cache.delete(o.id);cache.set(o.id,c);showPhoto(c);}}
     hist.unshift({kind,name:kind==='err'?(o.note||'Not recorded'):o.name,time:o.time||'',id:o.id||null});
     if(hist.length>5)hist.pop();paintHist();
@@ -90,7 +91,7 @@
     $('#kKind').textContent='READY';$('#kName').textContent='Hold your ID QR to the camera';
     ['kSub','kTime','kNote'].forEach(i=>$('#'+i).textContent='');
     const p=$('#kPhoto');p.classList.remove('on');p.removeAttribute('src');
-    $('#kPW').style.display='none';$('#kNP').style.display='none';
+    $('#kPW').style.display='block';$('#kNP').style.display='flex';$('#kNP').innerHTML='WAITING FOR ID<small>Student photo shows here</small>';
   }
   async function photo(url,id,own){
     if(!url||!id||!document.body.classList.contains('kiosk'))return;
