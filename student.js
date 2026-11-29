@@ -147,7 +147,7 @@ async function startCamera(){
     const vc=camera.camId?{deviceId:{exact:camera.camId}}:{facingMode:'environment'};
     await reader.start(vc,
       {fps:12,videoConstraints:{...vc,width:{ideal:1920},height:{ideal:1080}},
-       qrbox:document.body.classList.contains('kiosk')?((w,h)=>{const q=Math.max(120,Math.floor(Math.min(w,h)*.95));return{width:q,height:q}}):{width:210,height:180}},
+       ...(document.body.classList.contains('kiosk')?{}:{qrbox:{width:210,height:180}})},
       raw=>{void onCameraScan(raw);},()=>{});
     if(generation!==camera.generation||camera.mode!=='camera'){
       try{await reader.stop()}catch(e){}
