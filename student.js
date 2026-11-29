@@ -90,7 +90,7 @@ async function onCameraScan(raw){
   }
   const time=Date.now();
   for(const [id,stamp] of camera.lastScans){
-    if(time-stamp>120000)camera.lastScans.delete(id);
+    if(time-stamp>8000)camera.lastScans.delete(id);
   }
   // A card held in front of the camera must not generate an accidental OUT.
   if(camera.lastScans.has(studentId)){
@@ -145,7 +145,7 @@ async function startCamera(){
     camera.scanner=reader;
     if(scannerPlaceholder)scannerPlaceholder.hidden=true;
     await reader.start({facingMode:'environment'},
-      {fps:10,qrbox:document.body.classList.contains('kiosk')?((w,h)=>{const q=Math.floor(Math.min(w,h)*.75);return{width:q,height:q}}):{width:210,height:180}},
+      {fps:10,qrbox:document.body.classList.contains('kiosk')?((w,h)=>{const q=Math.max(80,Math.floor(Math.min(w,h)*.8));return{width:q,height:q}}):{width:210,height:180}},
       raw=>{void onCameraScan(raw);},()=>{});
     if(generation!==camera.generation||camera.mode!=='camera'){
       try{await reader.stop()}catch(e){}
