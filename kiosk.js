@@ -14,7 +14,7 @@
        '<span class="k-chip" id="kNet"><i></i><em style="font-style:normal">Online</em></span>'+
        '<div class="k-clock"><b id="kClock">--:--:--</b><span id="kDate"></span></div>'+
        '<button type="button" class="k-btn" id="kSound"></button>'+
-       '<button type="button" class="k-btn" id="kExit">Exit kiosk</button>'+
+       '<button type="button" class="k-btn" id="kCamSw">Switch camera</button><button type="button" class="k-btn" id="kExit">Exit kiosk</button>'+
      '</div>'+
      '<div class="k-body">'+
        '<div class="k-cam" id="kCam"><div class="k-lock" id="kLock"><div>Scanner locked</div><div style="font:600 16px Poppins,sans-serif;opacity:.85">A Class Mayor, Official or approved volunteer must sign in on this device.</div><a href="./login.html">Open sign-in ↗</a></div></div>'+
@@ -22,7 +22,7 @@
      '</div>';
     document.body.append(k);
     const f=document.createElement('div');f.id='kFlash';f.setAttribute('aria-hidden','true');document.body.append(f);
-    $('#kExit').onclick=exit;
+    $('#kExit').onclick=exit;$('#kCamSw').onclick=()=>window.dispatchEvent(new CustomEvent('kiosk:switchcam'));
     $('#kSound').onclick=()=>{soundOn=!soundOn;try{localStorage.setItem(SOUND_KEY,soundOn?'1':'0')}catch(e){}paintSound();if(soundOn){unlock();beep('in')}};
     paintSound();
   }
