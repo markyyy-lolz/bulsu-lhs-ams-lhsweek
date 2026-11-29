@@ -144,10 +144,9 @@ async function startCamera(){
     });
     camera.scanner=reader;
     if(scannerPlaceholder)scannerPlaceholder.hidden=true;
-    const vc=camera.camId?{deviceId:{exact:camera.camId}}:{facingMode:'environment'};
-    await reader.start(vc,
-      {fps:12,videoConstraints:{...vc,width:{ideal:1920},height:{ideal:1080}},
-       ...(document.body.classList.contains('kiosk')?{}:{qrbox:{width:210,height:180}})},
+    // Same scanner settings as the normal Attendance page (kiosk included), so it behaves identically.
+    await reader.start(camera.camId?{deviceId:{exact:camera.camId}}:{facingMode:'environment'},
+      {fps:10,qrbox:{width:210,height:180}},
       raw=>{void onCameraScan(raw);},()=>{});
     if(generation!==camera.generation||camera.mode!=='camera'){
       try{await reader.stop()}catch(e){}
