@@ -597,3 +597,31 @@ tr.lv-lag td{background:var(--orangeLight)}
 @media (max-width:900px){.rc-main{grid-template-columns:1fr 1fr}.rc-main .search{grid-column:1/-1}.rc-main .rc-date{grid-column:1/-1}}
 @media (max-width:640px){.rc-main{grid-template-columns:1fr}}
 .rc-main .search{grid-column:auto}
+
+/* ===== ID Cards v2 ===== */
+.idc-grid{display:grid;grid-template-columns:minmax(0,1.45fr) minmax(0,1fr);gap:18px;align-items:start}
+.idc-seg{display:inline-flex;gap:4px;padding:4px;border-radius:14px;background:rgba(49,94,200,.08);margin:0 0 14px;flex-wrap:wrap}
+.idc-seg button{border:0;background:transparent;padding:10px 16px;border-radius:11px;font:inherit;font-weight:700;font-size:13px;color:#5a6785;cursor:pointer}
+.idc-seg button.on{background:#fff;color:#315ec8;box-shadow:0 2px 8px rgba(40,60,120,.14)}
+.idc-sum{margin-top:12px;padding:12px 14px;border-radius:14px;background:rgba(49,94,200,.07);font-size:14px;color:#1d2a4d}
+.idc-sum b{font-size:18px;color:#315ec8}
+.idc-danger{display:flex;flex-direction:column;gap:12px;padding:14px;border-radius:16px;border:1px solid rgba(120,140,190,.28);background:rgba(255,255,255,.55);transition:all .15s}
+.idc-danger.on{border-color:rgba(214,150,40,.7);background:rgba(255,246,225,.7)}
+.idc-opt{display:flex;gap:12px;align-items:flex-start;cursor:pointer}
+.idc-opt input{margin-top:3px;width:18px;height:18px;flex:0 0 auto}
+.idc-opt span{display:flex;flex-direction:column;gap:2px}
+.idc-opt b{font-size:14px;color:#1d2a4d}
+.idc-opt small{font-size:12.5px;line-height:1.45;color:#6a7691}
+.idc-opt input:disabled+span{opacity:.5}
+.idc-go{display:flex;align-items:center;gap:14px;flex-wrap:wrap;margin-top:20px}
+.idc-go .btn{min-width:220px}
+.idc-err{color:#b3261e;font-weight:700}
+.idc-steps{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:12px}
+.idc-steps li{display:flex;gap:12px;align-items:flex-start}
+.idc-steps li>span{flex:0 0 26px;height:26px;border-radius:50%;display:grid;place-items:center;font-size:12px;font-weight:800;color:#315ec8;background:rgba(49,94,200,.12)}
+.idc-steps b{display:block;font-size:13.5px;color:#1d2a4d;line-height:1.35}
+.idc-steps small{display:block;font-size:12px;color:#6a7691;margin-top:1px}
+.idc-sheet{position:relative;display:grid;grid-template-columns:repeat(3,1fr);gap:6px;width:150px;margin:18px auto 0;padding:10px 10px 26px;border-radius:10px;background:#fff;border:1px solid rgba(120,140,190,.3);box-shadow:0 6px 16px rgba(40,60,120,.1)}
+.idc-sheet i{display:block;aspect-ratio:3/4;border-radius:4px;border:1.5px dashed #b9c6e3;background:rgba(49,94,200,.05)}
+.idc-sheet span{position:absolute;left:0;right:0;bottom:7px;text-align:center;font-size:10.5px;font-weight:700;color:#7a869f}
+@media (max-width:900px){.idc-grid{grid-template-columns:1fr}.idc-go .btn{width:100%}}

@@ -403,21 +403,51 @@ function corrDesc(c){
 }
 
 // ===== ID card generator (8.5 x 13 in, portrait, one-sided, 9 per sheet) =====
+function idcCount(){
+ const act=state.students.filter(x=>x.active);
+ const oneMode=document.getElementById('idcOnePanel')?!document.getElementById('idcOnePanel').hidden:false;
+ if(oneMode){const one=(document.getElementById('idcOne')?.value||'').trim();if(!one)return {n:0,label:'Type a Student ID or name'};
+  const m=act.find(x=>x.student_id===one)||state.students.find(x=>x.student_id===one)||act.find(x=>x.full_name.toLowerCase()===one.toLowerCase());
+  return m?{n:1,label:m.full_name+' · '+m.grade_level+' '+m.section}:{n:0,label:'No student found yet'};}
+ const sel=document.getElementById('idcScope')?.value||'all';
+ let n=act.length;
+ if(sel.startsWith('g:'))n=act.filter(x=>x.grade_level===sel.slice(2)).length;
+ else if(sel.startsWith('c:')){const [g,sec]=sel.slice(2).split('|');n=act.filter(x=>x.grade_level===g&&x.section===sec).length;}
+ return {n,label:''};
+}
+function idcUpdate(){
+ const {n,label}=idcCount(),box=document.getElementById('idcSummary');
+ if(box)box.innerHTML=n?'<b>'+n+'</b> card'+(n===1?'':'s')+' · <b>'+Math.ceil(n/9)+'</b> sheet'+(Math.ceil(n/9)===1?'':'s')+(label?' <span class="muted">— '+esc(label)+'</span>':''):'<span class="muted">'+esc(label||'Nothing selected')+'</span>';
+ const rs=document.getElementById('idcReset'),ul=document.getElementById('idcUnlink');
+ if(rs&&ul){ul.disabled=!rs.checked;if(!rs.checked)ul.checked=false;const w=document.getElementById('idcDanger');if(w)w.classList.toggle('on',rs.checked);}
+}
 function idCardsHTML(){
  if(state.role!=='official')return '<div class="notice">Only LSC Officials can print ID cards.</div>';
  const act=state.students.filter(x=>x.active);
- const grades=[...new Set(act.map(x=>x.grade_level))].sort((a,b)=>parseInt(a.replace(/\D/g,''))-parseInt(b.replace(/\D/g,''))||a.localeCompare(b));
- const classes=[...new Set(act.map(x=>x.grade_level+'|'+x.section))].sort((a,b)=>parseInt(a.replace(/\D/g,''))-parseInt(b.replace(/\D/g,''))||a.localeCompare(b));
+ const num=(a,b)=>parseInt(a.replace(/\D/g,''))-parseInt(b.replace(/\D/g,''))||a.localeCompare(b);
+ const grades=[...new Set(act.map(x=>x.grade_level))].sort(num);
+ const classes=[...new Set(act.map(x=>x.grade_level+'|'+x.section))].sort(num);
  const opts='<option value="all">All students ('+act.length+')</option>'+grades.map(g=>'<option value="g:'+esc(g)+'">All '+esc(g)+' ('+act.filter(x=>x.grade_level===g).length+')</option>').join('')+
   classes.map(c=>{const [g,sec]=c.split('|');return '<option value="c:'+esc(c)+'">'+esc(g)+' · '+esc(sec)+' ('+act.filter(x=>x.grade_level===g&&x.section===sec).length+')</option>';}).join('');
- return header('ID Cards','Print Student ID cards on 8.5 × 13 in paper: portrait, one-sided, 9 cards per sheet, with the attendance QR and the Telegram QR on the front.')+
- '<div class="card pad"><div class="section-title"><h3>Choose who to print</h3></div>'+
- '<div class="two-col" style="margin-top:0"><label class="field">Class<select id="idcScope">'+opts+'</select></label>'+
- '<label class="field">Or reprint one student (lost / damaged ID)<input id="idcOne" list="idcList" placeholder="Type Student ID or name" autocomplete="off"><datalist id="idcList">'+act.slice(0,1500).map(x=>'<option value="'+esc(x.student_id)+'">'+esc(x.full_name)+'</option>').join('')+'</datalist></label></div>'+
- '<label class="field check-field" style="margin-top:14px"><input type="checkbox" id="idcReset"> <span><b>Reset Telegram codes</b> for this selection before generating. The Telegram QR on any previously printed card stops working, and only the new cards work.</span></label>'+
- '<label class="field check-field"><input type="checkbox" id="idcUnlink"> <span>Also disconnect parents/students already linked (they must scan the new card to get alerts again). Leave off to keep current links.</span></label>'+
- '<div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:14px;align-items:center"><button type="button" class="btn" data-act="idcGenerate"'+(state.idc?.busy?' disabled':'')+'>'+(state.idc?.busy?'Preparing…':'Generate ID sheets')+'</button>'+(state.idc?.error?'<span style="color:#b3261e;font-weight:700">'+esc(state.idc.error)+'</span>':'')+'</div>'+
- '<p class="muted small" style="margin-top:12px">A new tab opens with the sheets. Press <b>Print</b> and set <b>Paper size: Legal/Custom 8.5 × 13 in</b>, <b>Margins: None</b>, <b>Scale: 100%</b>, and turn <b>Background graphics</b> on. Choose “Save as PDF” to get a file. Cut along the dotted lines. Each card’s Telegram QR is private to that student, so keep printed sheets with the LSC.</p></div>';
+ const n0=act.length;
+ const step=(i,t,d)=>'<li><span>'+i+'</span><div><b>'+t+'</b>'+(d?'<small>'+d+'</small>':'')+'</div></li>';
+ return header('ID Cards','Print Student ID cards: 9 per sheet on 8.5 × 13 in paper, one-sided, with the attendance QR and the Telegram QR on the front.')+
+ '<div class="idc-grid"><div class="card pad idc-main">'+
+ '<div class="section-title"><h3>1 · Who to print</h3></div>'+
+ '<div class="idc-seg" role="tablist"><button type="button" class="on" data-act="idcMode" data-m="group">Class or grade</button><button type="button" data-act="idcMode" data-m="one">One student (lost / damaged ID)</button></div>'+
+ '<div id="idcGroupPanel"><label class="field">Class<select id="idcScope">'+opts+'</select></label></div>'+
+ '<div id="idcOnePanel" hidden><label class="field">Student ID or name<input id="idcOne" list="idcList" placeholder="Type Student ID or name" autocomplete="off"><datalist id="idcList">'+act.slice(0,1500).map(x=>'<option value="'+esc(x.student_id)+'">'+esc(x.full_name)+'</option>').join('')+'</datalist></label></div>'+
+ '<div class="idc-sum" id="idcSummary"><b>'+n0+'</b> cards · <b>'+Math.ceil(n0/9)+'</b> sheets</div>'+
+ '<div class="section-title" style="margin-top:22px"><h3>2 · Telegram codes</h3><span class="muted small">Leave both off for a normal print</span></div>'+
+ '<div class="idc-danger" id="idcDanger">'+
+ '<label class="idc-opt"><input type="checkbox" id="idcReset"><span><b>Reset Telegram codes for this selection</b><small>The Telegram QR on any previously printed card stops working. Only the new cards work.</small></span></label>'+
+ '<label class="idc-opt"><input type="checkbox" id="idcUnlink" disabled><span><b>Also disconnect parents and students already linked</b><small>They must scan the new card to get alerts again. Leave off to keep current links.</small></span></label></div>'+
+ '<div class="idc-go"><button type="button" class="btn" data-act="idcGenerate"'+(state.idc?.busy?' disabled':'')+'>'+(state.idc?.busy?'Preparing…':'Generate ID sheets')+'</button>'+(state.idc?.error?'<span class="idc-err">'+esc(state.idc.error)+'</span>':'')+'</div></div>'+
+ '<aside class="card pad idc-side"><div class="section-title"><h3>How to print</h3></div>'+
+ '<p class="muted small" style="margin-top:0">A new tab opens with the sheets. Allow pop-ups for this site if nothing opens.</p>'+
+ '<ol class="idc-steps">'+step(1,'Press Print','or Ctrl + P')+step(2,'Paper size: Legal / Custom 8.5 × 13 in','')+step(3,'Margins: None','')+step(4,'Scale: 100%','')+step(5,'Turn Background graphics on','needed for the colors')+step(6,'Cut along the dotted lines','or choose “Save as PDF” to get a file')+'</ol>'+
+ '<div class="idc-sheet" aria-hidden="true">'+'<i></i>'.repeat(9)+'<span>9 cards per sheet</span></div>'+
+ '<div class="notice warn" style="margin:14px 0 0">Each card’s Telegram QR is private to that student. Keep printed sheets with the LSC.</div></aside></div>';
 }
 function qrSvg(text,mod){
  const q=qrcode(0,'M');q.addData(String(text));q.make();const n=q.getModuleCount(),b=1;let d='';
@@ -1268,6 +1298,7 @@ document.addEventListener('click',async e=>{
  if(act==='checkPhotos'){state.photoStatus=null;void loadPhotoStatus();return;}
  if(act==='viewClass'){state.sdGrade=b.dataset.grade;state.sdSection=b.dataset.section;state.sdStatus='';state.photoFilter='all';state.query='';state.sdPage=1;location.hash='students';return;}
  if(act==='recDay'){const d=Number(b.dataset.d);let v=todayPH();if(d){const t=new Date((state.recordDate||todayPH())+'T00:00:00Z');t.setUTCDate(t.getUTCDate()+d);v=t.toISOString().slice(0,10);if(v>todayPH())v=todayPH();}state.recordDate=v;await loadData();render();return;}
+ if(act==='idcMode'){const one=b.dataset.m==='one';document.getElementById('idcGroupPanel').hidden=one;document.getElementById('idcOnePanel').hidden=!one;document.querySelectorAll('.idc-seg button').forEach(x=>x.classList.toggle('on',x===b));if(!one){const o=document.getElementById('idcOne');if(o)o.value='';}idcUpdate();if(one)document.getElementById('idcOne')?.focus();return;}
  if(act==='sdPage'){state.sdPage=Number(b.dataset.p)||1;render();document.querySelector('.sd-card')?.scrollIntoView({block:'start'});return;}
  if(act==='sdClear'){state.query='';state.sdGrade='';state.sdSection='';state.sdStatus='';state.photoFilter='all';state.sdPage=1;render();return;}
  if(act==='previewPhoto'){void previewStudentPhoto(b.dataset.sid,b.dataset.name);return;}
@@ -1284,8 +1315,9 @@ document.addEventListener('keydown',e=>{
   document.querySelector('.hamb')?.focus();
  }
 });
-root.addEventListener('change',e=>{if(e.target.dataset&&e.target.dataset.recf){state[e.target.dataset.recf]=e.target.value;render();return;}if(e.target.dataset&&e.target.dataset.sdf){const k=e.target.dataset.sdf;state[k]=e.target.value;if(k==='sdGrade')state.sdSection='';state.sdPage=1;render();return;}if(e.target.id==='photoFilter'){state.photoFilter=e.target.value;state.sdPage=1;render();return;}if(e.target.id==='clFile'&&e.target.files?.[0]){const f=e.target.files[0];e.target.value='';void importSexCsv(f);return;}if(e.target.id==='corrKind'){const rm=e.target.value==='REMOVE';document.getElementById('corrTimeWrap').hidden=rm;document.getElementById('corrEventWrap').hidden=!rm;document.getElementById('corrLoadBtn').hidden=!rm;const t=document.querySelector('#corrForm [name=time]');if(t)t.required=!rm;}if(e.target.id==='roleSelect'){const wrap=document.getElementById('roleClassWrap');if(wrap){wrap.hidden=e.target.value==='official';const sw=document.getElementById('roleStudentWrap');if(sw)sw.hidden=e.target.value==='official';document.getElementById('roleClassSelect').required=e.target.value==='class_mayor';}}});
+root.addEventListener('change',e=>{if(e.target.id==='idcScope'||e.target.id==='idcReset'||e.target.id==='idcOne'){idcUpdate();}if(e.target.dataset&&e.target.dataset.recf){state[e.target.dataset.recf]=e.target.value;render();return;}if(e.target.dataset&&e.target.dataset.sdf){const k=e.target.dataset.sdf;state[k]=e.target.value;if(k==='sdGrade')state.sdSection='';state.sdPage=1;render();return;}if(e.target.id==='photoFilter'){state.photoFilter=e.target.value;state.sdPage=1;render();return;}if(e.target.id==='clFile'&&e.target.files?.[0]){const f=e.target.files[0];e.target.value='';void importSexCsv(f);return;}if(e.target.id==='corrKind'){const rm=e.target.value==='REMOVE';document.getElementById('corrTimeWrap').hidden=rm;document.getElementById('corrEventWrap').hidden=!rm;document.getElementById('corrLoadBtn').hidden=!rm;const t=document.querySelector('#corrForm [name=time]');if(t)t.required=!rm;}if(e.target.id==='roleSelect'){const wrap=document.getElementById('roleClassWrap');if(wrap){wrap.hidden=e.target.value==='official';const sw=document.getElementById('roleStudentWrap');if(sw)sw.hidden=e.target.value==='official';document.getElementById('roleClassSelect').required=e.target.value==='class_mayor';}}});
 root.addEventListener('input',e=>{
+ if(e.target.id==='idcOne'){idcUpdate();return;}
  if(e.target.id==='roleSearch'){state.roleQuery=e.target.value;const sel=e.target.selectionStart;render();const nx=document.getElementById('roleSearch');nx?.focus();nx?.setSelectionRange(sel,sel);return;}
  if(e.target.id==='studentSearch'){
   state.query=e.target.value;state.sdPage=1;
