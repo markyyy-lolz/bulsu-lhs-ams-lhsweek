@@ -572,3 +572,28 @@ tr.lv-lag td{background:var(--orangeLight)}
 .cl-ok{color:#159c79;font-weight:700}.cl-bad{color:#b3261e;font-weight:700}
 .cl-foot{margin-top:auto;padding-top:6px}
 @media (max-width:640px){.cl-form{grid-template-columns:1fr}.cl-grid{grid-template-columns:1fr}}
+
+/* ===== Attendance Records + Role Assignments v2 ===== */
+.rc-live{font-size:12px;font-weight:700;color:#159c79;margin-right:10px;white-space:nowrap}
+.rc-filters{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px;align-items:end}
+.rc-filters .field{margin:0}
+.rc-filters select,.rc-filters input{width:100%}
+.rc-filters .search{grid-column:span 2}
+.rc-sub{margin-top:12px;padding-top:12px;border-top:1px solid rgba(120,140,190,.16)}
+.rc-datebox{display:flex;gap:6px;align-items:center}
+.rc-datebox input{flex:1;min-width:0}
+.rc-datebox .btn{padding:0 14px;min-height:46px;font-size:18px;line-height:1}
+.rc-export{display:flex;gap:10px;align-items:flex-end}
+.rl-form{display:grid;grid-template-columns:repeat(2,1fr);gap:12px;margin-top:14px;align-items:end}
+.rl-form .field{margin:0}
+.rl-form .btn{grid-column:1/-1}
+@media (max-width:640px){.rc-filters .search{grid-column:auto}.rl-form{grid-template-columns:1fr}}
+
+.rc-head{display:flex;align-items:center;gap:12px;flex-wrap:wrap;justify-content:flex-end}
+.rc-live{margin-right:0!important}
+.rc-main{grid-template-columns:minmax(140px,190px) minmax(280px,330px) minmax(180px,1fr) auto}
+.rc-datebox .btn{flex:0 0 44px;width:44px;padding:0;min-width:0}
+.rc-datebox .linkbtn{flex:0 0 auto}
+@media (max-width:900px){.rc-main{grid-template-columns:1fr 1fr}.rc-main .search{grid-column:1/-1}.rc-main .rc-date{grid-column:1/-1}}
+@media (max-width:640px){.rc-main{grid-template-columns:1fr}}
+.rc-main .search{grid-column:auto}

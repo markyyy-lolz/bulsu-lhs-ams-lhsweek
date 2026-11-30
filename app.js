@@ -191,10 +191,34 @@ function logTable(rows,compact=false){
 }
 function recordsHTML(){
  const q=state.query.trim().toLowerCase();
- const rows=state.logs.filter(x=>{let s=getStudent(x);return !q||(s.full_name||'').toLowerCase().includes(q)||(s.student_id||'').includes(q);});
+ const ev=state.recEvent||'',secF=state.recSection||'';
+ const secKey=l=>{const st=getStudent(l);return (st.grade_level||'')+' · '+(st.section||'');};
+ const base=state.logs.filter(x=>{let s=getStudent(x);return !q||(s.full_name||'').toLowerCase().includes(q)||(s.student_id||'').includes(q);});
+ const secs=[...new Set(base.map(secKey))].sort((x,y)=>x.localeCompare(y,undefined,{numeric:true}));
+ const rows=base.filter(l=>(!ev||l.event_type===ev)&&(!secF||secKey(l)===secF));
+ const nIn=base.filter(l=>l.event_type==='IN').length,nOut=base.filter(l=>l.event_type==='OUT').length;
+ const uniq=new Set(base.map(l=>getStudent(l).student_id||l.student_id)).size;
+ const isToday=state.recordDate===todayPH();
  const yearField=state.role==='official'?'<label class="field">School year<select name="school_year_id">'+state.schoolYears.map(y=>'<option value="'+esc(y.id)+'"'+(y.id===state.recordSchoolYearId?' selected':'')+'>'+esc(y.label)+' · '+esc(y.status)+'</option>').join('')+'</select></label>':'';
- return header('Attendance Records','Review daily attendance by date and school year. Historical records use saved student and class details.', '<span class="muted small" style="margin-right:10px">● Live · updates every 5 seconds</span><button class="btn btn-secondary" data-act="refresh">↻ Refresh</button>')+
- '<div class="card pad"><form id="filterForm" class="toolbar">'+yearField+'<label class="field">School date (PHT)<input type="date" name="date" id="dateField" value="'+esc(state.recordDate)+'" required></label><label class="field search">Search student<input type="search" name="search" id="recordSearch" placeholder="Student ID or name" value="'+esc(state.query)+'"></label><button type="submit" class="btn">Apply</button><button type="button" data-act="export" class="btn btn-secondary">↓ Export CSV</button></form><div class="toolbar" style="margin-top:10px;align-items:flex-end"><label class="field">Section report (PDF)<select id="arScope">'+classListScopeOptions(state.students.filter(x=>x.active))+'</select></label><button type="button" class="btn btn-secondary" data-act="arGenerate">↓ Attendance per section (PDF)</button><span class="muted small">Uses the school date above.</span></div><div class="section-title"><h3>Attendance Log</h3><span class="muted small">'+rows.length+' displayed · up to 1,000 records per date</span></div>'+logTable(rows)+'</div>';
+ const chip=(n,l,cls)=>'<div class="sd-chip '+(cls||'')+'"><b>'+n+'</b><span>'+l+'</span></div>';
+ const opt=(v,l,cur)=>'<option value="'+esc(v)+'"'+(v===cur?' selected':'')+'>'+esc(l)+'</option>';
+ const table=rows.length?'<div class="table-wrap"><table class="table sd-table"><thead><tr><th>Time</th><th>Student</th><th>Event</th><th>Section</th><th>Recorded by</th></tr></thead><tbody>'+
+  rows.map(l=>{const st=getStudent(l),actor=recorderLabel(l);
+   return '<tr><td class="mono strong">'+esc(timePH(l.recorded_at))+'</td><td><div class="sd-name">'+esc(st.full_name||'—')+'</div><div class="sd-id mono">'+esc(st.student_id||'—')+'</div></td>'+
+   '<td><span class="badge '+(l.event_type==='OUT'?'out':'')+'">TIME '+esc(l.event_type)+'</span></td><td>'+esc(st.grade_level||'')+'<div class="muted small">'+esc(st.section||'')+'</div></td>'+
+   '<td><div style="font-size:12.5px;font-weight:600">'+esc(actor.email)+'</div><div class="muted tiny">'+esc(actor.role)+'</div></td></tr>';}).join('')+'</tbody></table></div>'
+  :'<div class="empty"><div class="empty-icon">◷</div>No attendance entries'+(ev||secF||q?' match these filters':' for this date')+'.</div>';
+ return header('Attendance Records','Daily attendance by date and school year. Past records keep the student and class details saved at the time.','<div class="rc-head"><span class="rc-live">● Live · every 5 seconds</span><button class="btn btn-secondary" data-act="refresh">↻ Refresh</button></div>')+
+ '<div class="sd-stats">'+chip(base.length,'Scans '+(isToday?'today':'on this date'))+chip(uniq,'Students scanned')+chip(nIn,'Time IN','ok')+chip(nOut,'Time OUT')+'</div>'+
+ '<div class="card pad sd-card"><form id="filterForm" class="rc-filters rc-main">'+yearField+
+ '<div class="field rc-date">School date (PHT)<div class="rc-datebox"><button type="button" class="btn btn-secondary" data-act="recDay" data-d="-1" aria-label="Previous day">‹</button><input type="date" name="date" id="dateField" value="'+esc(state.recordDate)+'" required><button type="button" class="btn btn-secondary" data-act="recDay" data-d="1" aria-label="Next day"'+(isToday?' disabled':'')+'>›</button>'+(isToday?'':'<button type="button" class="linkbtn" data-act="recDay" data-d="0">Today</button>')+'</div></div>'+
+ '<label class="field search">Search student<input type="search" name="search" id="recordSearch" placeholder="Student ID or name" value="'+esc(state.query)+'"></label>'+
+ '<button type="submit" class="btn">Apply</button></form>'+
+ '<div class="rc-filters rc-sub"><label class="field">Event<select data-recf="recEvent">'+opt('','All events',ev)+opt('IN','Time IN only',ev)+opt('OUT','Time OUT only',ev)+'</select></label>'+
+ '<label class="field">Section<select data-recf="recSection">'+opt('','All sections',secF)+secs.map(x=>opt(x,x,secF)).join('')+'</select></label>'+
+ '<div class="rc-export"><button type="button" data-act="export" class="btn btn-secondary">↓ Export CSV</button></div></div>'+
+ '<div class="rc-report"><div class="rc-filters rc-sub"><label class="field">Section report (PDF) <small class="muted">uses the school date above</small><select id="arScope">'+classListScopeOptions(state.students.filter(x=>x.active))+'</select></label><div class="rc-export"><button type="button" class="btn btn-secondary" data-act="arGenerate">↓ Attendance per section (PDF)</button></div></div></div>'+
+ '<div class="section-title" style="margin-top:18px"><h3>Attendance log</h3><span class="muted small">'+rows.length+' shown · up to 1,000 records per date</span></div>'+table+'</div>';
 }
 function masterlistHTML(){
  if(state.role!=='class_mayor')return '<div class="notice">This page is for Class Mayors. LSC Officials can use the Student Directory.</div>';
@@ -1029,17 +1053,35 @@ function classesHTML(){
 }
 function officialsHTML(){
  if(state.role!=='official')return '<div class="notice">LSC Official access required.</div>';
- const opts=state.classes.map(c=>'<option value="'+esc(c.id)+'">'+esc(c.grade_level+' · '+c.section)+'</option>').join('');
- return header('Role Assignments','Only LSC Officials may assign, change, or revoke roles.')+
- '<div class="two-col" style="margin-top:0"><div class="card pad"><div class="section-title"><h3>Current Assignments</h3><span class="muted small">'+state.assignments.length+' accounts</span></div>'+
- (state.assignments.length?'<div class="table-wrap"><table class="table"><thead><tr><th>User Email</th><th>Role</th><th>Class</th><th>Own Student ID</th><th>Action</th></tr></thead><tbody>'+
- state.assignments.map(a=>'<tr><td>'+esc(a.email)+'</td><td><span class="badge '+(a.role==='class_mayor'?'out':'')+'">'+esc(a.display_title||(a.role==='official'?'LSC Official':'Class Mayor'))+'</span></td><td>'+esc(a.class_id?classTitle(a.class_id):'Whole School')+'</td><td>'+esc(a.role==='class_mayor'?((state.mayorStudents||{})[String(a.email).toLowerCase()]||'—'):'')+'</td><td>'+(a.user_id===state.user?.id?'—':'<button type="button" class="linkbtn" data-act="revokeRole" data-id="'+esc(a.user_id)+'">Revoke</button>')+'</td></tr>').join('')+'</tbody></table></div>':'<div class="empty">No assignments have been made.</div>')+
- '</div><div class="card pad"><div class="section-title"><h3>Assign a Role</h3></div><form id="roleForm" class="stack">'+
+ const num=(x,y)=>String(x).localeCompare(String(y),undefined,{numeric:true});
+ const q=(state.roleQuery||'').trim().toLowerCase();
+ const cls=id=>state.classes.find(c=>c.id===id);
+ const opts=[...state.classes].sort((p,r)=>num(p.grade_level,r.grade_level)||num(p.section,r.section)).map(c=>'<option value="'+esc(c.id)+'">'+esc(c.grade_level+' · '+c.section)+'</option>').join('');
+ const officials=state.assignments.filter(a=>a.role==='official');
+ const mayors=state.assignments.filter(a=>a.role==='class_mayor').sort((p,r)=>{const cp=cls(p.class_id)||{},cr=cls(r.class_id)||{};return num(cp.grade_level||'',cr.grade_level||'')||num(cp.section||'',cr.section||'');});
+ const idOf=a=>(state.mayorStudents||{})[String(a.email).toLowerCase()]||'';
+ const covered=new Set(mayors.map(m=>m.class_id));
+ const uncovered=state.classes.filter(c=>!covered.has(c.id)).sort((p,r)=>num(p.grade_level,r.grade_level)||num(p.section,r.section));
+ const noId=mayors.filter(m=>!idOf(m)).length;
+ const chip=(n,l,cls)=>'<div class="sd-chip '+(cls||'')+'"><b>'+n+'</b><span>'+l+'</span></div>';
+ const shown=mayors.filter(m=>!q||String(m.email).toLowerCase().includes(q)||((cls(m.class_id)||{}).section||'').toLowerCase().includes(q)||idOf(m).includes(q));
+ const revoke=a=>a.user_id===state.user?.id?'<span class="muted small">You</span>':'<button type="button" class="linkbtn" data-act="revokeRole" data-id="'+esc(a.user_id)+'">Revoke</button>';
+ return header('Role Assignments','Who can do what. Only LSC Officials may assign, change, or revoke roles.')+
+ '<div class="sd-stats">'+chip(officials.length,'LSC Officials')+chip(mayors.length,'Class mayors')+chip(uncovered.length,'Sections without a mayor',uncovered.length?'warn':'ok')+chip(noId,'Mayors without own ID',noId?'warn':'ok')+'</div>'+
+ (uncovered.length?'<div class="notice warn" style="margin-bottom:16px"><strong>No class mayor yet:</strong> '+uncovered.map(c=>esc(c.grade_level+' '+c.section)).join(' · ')+'</div>':'')+
+ '<details class="card pad cl-add"><summary>+ Assign a role</summary><form id="roleForm" class="rl-form">'+
  '<label class="field">Existing account email<input type="email" name="email" placeholder="mayor@school.example" required></label>'+
  '<label class="field">Access role<select name="role" id="roleSelect" required><option value="class_mayor">Class Mayor</option><option value="official">LSC Official</option></select></label>'+
- '<label class="field" id="roleStudentWrap">Mayor\'s own Student ID (optional, for automatic attendance)<input type="text" name="mayor_student" inputmode="numeric" maxlength="12" placeholder="e.g. 2023000028"></label>'+
- '<label class="field" id="roleClassWrap">Assigned Class<select name="class_id" id="roleClassSelect" required><option value="">Select class…</option>'+opts+'</select></label>'+
- '<button class="btn" type="submit">Assign / Update Role</button></form><div class="notice warn" style="margin-top:18px">The account must already exist in Supabase Authentication. Invitations and password creation remain under the school administrator’s control.</div></div></div>';
+ '<label class="field" id="roleClassWrap">Assigned class<select name="class_id" id="roleClassSelect" required><option value="">Select class…</option>'+opts+'</select></label>'+
+ '<label class="field" id="roleStudentWrap">Mayor’s own Student ID <small class="muted">optional, for automatic attendance</small><input type="text" name="mayor_student" inputmode="numeric" maxlength="12" placeholder="e.g. 2023000028"></label>'+
+ '<button class="btn" type="submit">Assign / Update role</button></form>'+
+ '<div class="notice warn" style="margin-top:14px">The account must already exist in Supabase Authentication. Invitations and password creation remain under the school administrator’s control.</div></details>'+
+ '<div class="card pad sd-card"><div class="section-title"><h3>Class mayors</h3><span class="muted small">'+shown.length+' of '+mayors.length+'</span></div>'+
+ '<div class="sd-filters" style="grid-template-columns:1fr"><label class="field search">Find a mayor<input type="search" id="roleSearch" placeholder="Email, section or Student ID" value="'+esc(state.roleQuery||'')+'"></label></div>'+
+ (shown.length?'<div class="table-wrap"><table class="table sd-table"><thead><tr><th>Class</th><th>Mayor account</th><th>Own Student ID</th><th></th></tr></thead><tbody>'+
+ shown.map(a=>{const c=cls(a.class_id),id=idOf(a);return '<tr><td><div class="sd-name">'+esc(c?c.section:'—')+'</div><div class="muted small">'+esc(c?c.grade_level:'')+'</div></td><td>'+esc(a.email)+'</td><td>'+(id?'<span class="mono">'+esc(id)+'</span>':'<span class="badge out">Not set</span>')+'</td><td class="sd-end">'+revoke(a)+'</td></tr>';}).join('')+'</tbody></table></div>':'<div class="empty">No matching mayors.</div>')+'</div>'+
+ '<div class="card pad" style="margin-top:16px"><div class="section-title"><h3>LSC Officials</h3><span class="muted small">'+officials.length+' accounts · full access</span></div>'+
+ (officials.length?'<div class="table-wrap"><table class="table sd-table"><thead><tr><th>Account</th><th>Title</th><th></th></tr></thead><tbody>'+officials.map(a=>'<tr><td>'+esc(a.email)+'</td><td><span class="badge">'+esc(a.display_title||'LSC Official')+'</span></td><td class="sd-end">'+revoke(a)+'</td></tr>').join('')+'</tbody></table></div>':'<div class="empty">No officials.</div>')+'</div>';
 }
 function studentModal(student){
  document.querySelector('.modal-backdrop')?.remove();
@@ -1225,6 +1267,7 @@ document.addEventListener('click',async e=>{
  if(act==='noPhotoCsv'){noPhotoCsv();return;}
  if(act==='checkPhotos'){state.photoStatus=null;void loadPhotoStatus();return;}
  if(act==='viewClass'){state.sdGrade=b.dataset.grade;state.sdSection=b.dataset.section;state.sdStatus='';state.photoFilter='all';state.query='';state.sdPage=1;location.hash='students';return;}
+ if(act==='recDay'){const d=Number(b.dataset.d);let v=todayPH();if(d){const t=new Date((state.recordDate||todayPH())+'T00:00:00Z');t.setUTCDate(t.getUTCDate()+d);v=t.toISOString().slice(0,10);if(v>todayPH())v=todayPH();}state.recordDate=v;await loadData();render();return;}
  if(act==='sdPage'){state.sdPage=Number(b.dataset.p)||1;render();document.querySelector('.sd-card')?.scrollIntoView({block:'start'});return;}
  if(act==='sdClear'){state.query='';state.sdGrade='';state.sdSection='';state.sdStatus='';state.photoFilter='all';state.sdPage=1;render();return;}
  if(act==='previewPhoto'){void previewStudentPhoto(b.dataset.sid,b.dataset.name);return;}
@@ -1241,8 +1284,9 @@ document.addEventListener('keydown',e=>{
   document.querySelector('.hamb')?.focus();
  }
 });
-root.addEventListener('change',e=>{if(e.target.dataset&&e.target.dataset.sdf){const k=e.target.dataset.sdf;state[k]=e.target.value;if(k==='sdGrade')state.sdSection='';state.sdPage=1;render();return;}if(e.target.id==='photoFilter'){state.photoFilter=e.target.value;state.sdPage=1;render();return;}if(e.target.id==='clFile'&&e.target.files?.[0]){const f=e.target.files[0];e.target.value='';void importSexCsv(f);return;}if(e.target.id==='corrKind'){const rm=e.target.value==='REMOVE';document.getElementById('corrTimeWrap').hidden=rm;document.getElementById('corrEventWrap').hidden=!rm;document.getElementById('corrLoadBtn').hidden=!rm;const t=document.querySelector('#corrForm [name=time]');if(t)t.required=!rm;}if(e.target.id==='roleSelect'){const wrap=document.getElementById('roleClassWrap');if(wrap){wrap.hidden=e.target.value==='official';const sw=document.getElementById('roleStudentWrap');if(sw)sw.hidden=e.target.value==='official';document.getElementById('roleClassSelect').required=e.target.value==='class_mayor';}}});
+root.addEventListener('change',e=>{if(e.target.dataset&&e.target.dataset.recf){state[e.target.dataset.recf]=e.target.value;render();return;}if(e.target.dataset&&e.target.dataset.sdf){const k=e.target.dataset.sdf;state[k]=e.target.value;if(k==='sdGrade')state.sdSection='';state.sdPage=1;render();return;}if(e.target.id==='photoFilter'){state.photoFilter=e.target.value;state.sdPage=1;render();return;}if(e.target.id==='clFile'&&e.target.files?.[0]){const f=e.target.files[0];e.target.value='';void importSexCsv(f);return;}if(e.target.id==='corrKind'){const rm=e.target.value==='REMOVE';document.getElementById('corrTimeWrap').hidden=rm;document.getElementById('corrEventWrap').hidden=!rm;document.getElementById('corrLoadBtn').hidden=!rm;const t=document.querySelector('#corrForm [name=time]');if(t)t.required=!rm;}if(e.target.id==='roleSelect'){const wrap=document.getElementById('roleClassWrap');if(wrap){wrap.hidden=e.target.value==='official';const sw=document.getElementById('roleStudentWrap');if(sw)sw.hidden=e.target.value==='official';document.getElementById('roleClassSelect').required=e.target.value==='class_mayor';}}});
 root.addEventListener('input',e=>{
+ if(e.target.id==='roleSearch'){state.roleQuery=e.target.value;const sel=e.target.selectionStart;render();const nx=document.getElementById('roleSearch');nx?.focus();nx?.setSelectionRange(sel,sel);return;}
  if(e.target.id==='studentSearch'){
   state.query=e.target.value;state.sdPage=1;
   const sel=e.target.selectionStart;
