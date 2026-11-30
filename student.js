@@ -15,6 +15,7 @@ const stationDetail = $('#stationDetail');
 const stationDot = $('#stationDot');
 const activationNotice = $('#activationNotice');
 const confirmation = $('#confirmation');
+function revealResult(){try{if(innerWidth<=900&&!document.body.classList.contains('kiosk'))confirmation.closest('.result-card')?.scrollIntoView({block:'nearest',behavior:'smooth'});}catch{}}
 const demoButton = $('#demoButton');
 const signOutButton = $('#stationSignOut');
 
@@ -412,7 +413,7 @@ function appendMessage(type,title,lines) {
   metadata.textContent=lines.join('\n');
   metadata.style.whiteSpace='pre-line';
   card.append(small,heading,metadata);
-  confirmation.append(card);
+  confirmation.append(card);revealResult();
   {
     const kind=type==='ERROR'?'err':type==='QUEUED'?'queued':type==='DUPLICATE'?'dup':'out';
     const named=kind==='out'||kind==='dup';
@@ -547,7 +548,7 @@ function appendArrivalCard(result,studentId) {
   details.append(title,section,timeLabel,time,studentCode,operator);
   layout.append(frame,details);
   card.append(eyebrow,layout);
-  confirmation.append(card);
+  confirmation.append(card);revealResult();
   {const sig={kind:'in',id:result.student_id||studentId,name:result.full_name||'Student',sub:sectionName||'',time:formatTime(result.recorded_at)};window.lscKiosk?.signal(sig);pushRecent(sig);}
   if(state.resetTimer)clearTimeout(state.resetTimer);
   state.resetTimer=setTimeout(()=>{
