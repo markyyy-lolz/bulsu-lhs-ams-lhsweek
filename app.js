@@ -1006,11 +1006,26 @@ function classTitle(id){
 }
 function classesHTML(){
  if(state.role!=='official')return '<div class="notice">LSC Official access required.</div>';
- return header('Classes & Sections','Create classes before registering students or assigning Class Mayors.')+
- '<div class="two-col" style="margin-top:0;grid-template-columns:1.2fr 1fr"><div class="card pad"><div class="section-title"><h3>Registered Classes</h3><span class="muted small">'+state.classes.length+' total</span></div>'+
- (state.classes.length?'<div class="table-wrap"><table class="table"><thead><tr><th>Grade Level</th><th>Section</th><th>Students</th></tr></thead><tbody>'+state.classes.map(c=>'<tr><td>'+esc(c.grade_level)+'</td><td>'+esc(c.section)+'</td><td>'+state.students.filter(s=>s.class_id===c.id).length+'</td></tr>').join('')+'</tbody></table></div>':'<div class="empty">No classes yet. Create your first class.</div>')+
- '</div><div class="card pad"><div class="section-title"><h3>Add Class</h3></div><form id="classForm" class="stack"><label class="field">Grade level<input name="grade_level" placeholder="Grade 10" maxlength="30" required></label>'+
- '<label class="field">Section<input name="section" placeholder="Mt. Makiling" maxlength="80" required></label><button class="btn" type="submit">Add Class</button></form><div class="notice" style="margin-top:20px">Each Class Mayor is assigned to exactly one class. Only LSC Officials may create classes.</div></div></div>';
+ const ps=state.photoStatus;
+ const num=(x,y)=>String(x).localeCompare(String(y),undefined,{numeric:true});
+ const mayorOf=c=>state.assignments.filter(a=>a.role==='class_mayor'&&a.class_id===c.id);
+ const info=c=>{const st=state.students.filter(s=>s.class_id===c.id),act=st.filter(s=>s.active);
+  return {c,total:st.length,active:act.length,mayors:mayorOf(c),noPhoto:ps?act.filter(s=>!ps.have.has(s.student_id)&&!ps.unknown.has(s.student_id)).length:null};};
+ const list=state.classes.map(info);
+ const grades=[...new Set(list.map(x=>x.c.grade_level))].sort(num);
+ const noMayor=list.filter(x=>!x.mayors.length).length,totalStudents=state.students.filter(s=>s.active).length;
+ const chip=(n,l,cls)=>'<div class="sd-chip '+(cls||'')+'"><b>'+n+'</b><span>'+l+'</span></div>';
+ const card=x=>'<div class="cl-card'+(x.mayors.length?'':' warn')+'"><div class="cl-top"><div class="cl-sec">'+esc(x.c.section)+'</div><div class="cl-n"><b>'+x.active+'</b><span>students</span></div></div>'+
+  '<div class="cl-meta">'+(x.mayors.length?'<span class="cl-ok">● Mayor</span> '+x.mayors.map(m=>esc(m.email)).join(', '):'<span class="badge out">No class mayor yet</span>')+'</div>'+
+  '<div class="cl-meta">'+(x.total!==x.active?'<span class="muted">'+(x.total-x.active)+' inactive · </span>':'')+(x.noPhoto==null?'<span class="muted">Photos not checked</span>':x.noPhoto?'<span class="cl-bad">'+x.noPhoto+' without photo</span>':'<span class="cl-ok">All have photos</span>')+'</div>'+
+  '<div class="cl-foot"><button type="button" class="linkbtn" data-act="viewClass" data-grade="'+esc(x.c.grade_level)+'" data-section="'+esc(x.c.section)+'">View students</button></div></div>';
+ return header('Classes & Sections','Every section, its class mayor and photo coverage. Create classes before registering students or assigning mayors.')+
+ '<div class="sd-stats">'+chip(list.length,'Sections')+chip(grades.length,'Grade levels')+chip(totalStudents,'Active students')+chip(noMayor,'Without a mayor',noMayor?'warn':'ok')+'</div>'+
+ '<details class="card pad cl-add"'+(state.classes.length?'':' open')+'><summary>+ Add a class</summary><form id="classForm" class="cl-form"><label class="field">Grade level<input name="grade_level" placeholder="Grade 10" maxlength="30" required></label>'+
+ '<label class="field">Section<input name="section" placeholder="Mt. Makiling" maxlength="80" required></label><button class="btn" type="submit">Add Class</button></form>'+
+ '<p class="muted small" style="margin:10px 0 0">Each Class Mayor is assigned to exactly one class. Only LSC Officials may create classes.</p></details>'+
+ (list.length?grades.map(g=>{const xs=list.filter(x=>x.c.grade_level===g).sort((p,q)=>num(p.c.section,q.c.section));
+  return '<div class="cl-group"><div class="section-title"><h3>'+esc(g)+'</h3><span class="muted small">'+xs.length+' section'+(xs.length===1?'':'s')+' · '+xs.reduce((n,x)=>n+x.active,0)+' students</span></div><div class="cl-grid">'+xs.map(card).join('')+'</div></div>';}).join(''):'<div class="card pad"><div class="empty">No classes yet. Create your first class.</div></div>');
 }
 function officialsHTML(){
  if(state.role!=='official')return '<div class="notice">LSC Official access required.</div>';
@@ -1147,7 +1162,7 @@ root.addEventListener('submit',async e=>{
 });
 document.addEventListener('click',async e=>{
  const nav=e.target.closest('[data-nav]');
- if(nav){state.page=nav.dataset.nav;state.mobileNav=false;state.query='';if(state.page==='live')await loadLive();if(state.page==='students')void loadPhotoStatus(true);if(state.page==='settings')await loadSettings();if(state.page==='corrections')await loadCorrections();if(state.page==='schoolyears')await loadData();if(state.page==='overview'&&state.recordDate!==todayPH()){state.recordDate=todayPH();await loadData();}location.hash=state.page;render();return;}
+ if(nav){state.page=nav.dataset.nav;state.mobileNav=false;state.query='';if(state.page==='live')await loadLive();if(state.page==='students'||state.page==='classes')void loadPhotoStatus(true);if(state.page==='settings')await loadSettings();if(state.page==='corrections')await loadCorrections();if(state.page==='schoolyears')await loadData();if(state.page==='overview'&&state.recordDate!==todayPH()){state.recordDate=todayPH();await loadData();}location.hash=state.page;render();return;}
  const key=e.target.closest('[data-key]');
  if(key){const input=document.getElementById('studentID');if(!input)return;const value=key.dataset.key;if(value==='Clear')input.value='';else if(value==='⌫')input.value=input.value.slice(0,-1);else input.value=(input.value+value).slice(0,12);input.focus();return;}
  const b=e.target.closest('[data-act]');if(!b)return;
@@ -1209,6 +1224,7 @@ document.addEventListener('click',async e=>{
  if(act==='noPhotoPdf'){noPhotoPdf();return;}
  if(act==='noPhotoCsv'){noPhotoCsv();return;}
  if(act==='checkPhotos'){state.photoStatus=null;void loadPhotoStatus();return;}
+ if(act==='viewClass'){state.sdGrade=b.dataset.grade;state.sdSection=b.dataset.section;state.sdStatus='';state.photoFilter='all';state.query='';state.sdPage=1;location.hash='students';return;}
  if(act==='sdPage'){state.sdPage=Number(b.dataset.p)||1;render();document.querySelector('.sd-card')?.scrollIntoView({block:'start'});return;}
  if(act==='sdClear'){state.query='';state.sdGrade='';state.sdSection='';state.sdStatus='';state.photoFilter='all';state.sdPage=1;render();return;}
  if(act==='previewPhoto'){void previewStudentPhoto(b.dataset.sid,b.dataset.name);return;}
@@ -1236,7 +1252,7 @@ root.addEventListener('input',e=>{
 });
 window.addEventListener('hashchange',async()=>{
  const page=location.hash.slice(1);
- if(['overview','students','live','settings','corrections','masterlist','records','classes','schoolyears','officials','idcards','classlists','security'].includes(page)&&state.user&&page!==state.page){state.page=page;state.query='';if(page==='live')await loadLive();if(page==='students')void loadPhotoStatus(true);if(page==='settings')await loadSettings();if(page==='corrections')await loadCorrections();render();}
+ if(['overview','students','live','settings','corrections','masterlist','records','classes','schoolyears','officials','idcards','classlists','security'].includes(page)&&state.user&&page!==state.page){state.page=page;state.query='';if(page==='live')await loadLive();if(page==='students'||page==='classes')void loadPhotoStatus(true);if(page==='settings')await loadSettings();if(page==='corrections')await loadCorrections();render();}
 });
 let recPoll=false;
 setInterval(async()=>{
