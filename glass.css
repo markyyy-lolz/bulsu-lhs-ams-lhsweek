@@ -490,3 +490,41 @@ tr.lv-lag td{background:var(--orangeLight)}
 .join-code{font-size:30px;letter-spacing:5px;padding:14px 16px;border-radius:14px;background:rgba(49,94,200,.08);text-align:center;margin-top:8px}
 @media (max-width:640px){.set-grid{grid-template-columns:1fr}.join-code{font-size:24px;letter-spacing:3px}}
 .check-field{display:flex!important;flex-direction:row!important;align-items:center;gap:10px}.check-field input[type=checkbox]{width:20px!important;height:20px!important;min-height:0!important;padding:0!important;flex:0 0 auto}
+
+/* ===== Admin Settings v2: tabs, rows, switches ===== */
+.settings-wrap{max-width:860px;margin:0 auto;padding-bottom:12px}
+.set-tabs{display:flex;gap:6px;overflow-x:auto;padding:5px;margin:0 0 16px;border-radius:16px;background:rgba(255,255,255,.6);border:1px solid rgba(120,140,190,.2);backdrop-filter:blur(10px);position:sticky;top:8px;z-index:5;scrollbar-width:none}
+.set-tabs::-webkit-scrollbar{display:none}
+.set-tab{flex:1 0 auto;border:0;background:transparent;padding:10px 16px;border-radius:12px;font:inherit;font-weight:700;font-size:13px;color:#5a6785;cursor:pointer;white-space:nowrap}
+.set-tab:hover{background:rgba(49,94,200,.08)}
+.set-tab.on{background:#315ec8;color:#fff;box-shadow:0 6px 16px rgba(49,94,200,.28)}
+.set-panel[hidden]{display:none!important}
+.set-card .section-title h3 small{font-weight:600;color:#7a869f;font-size:12px;margin-left:6px}
+.set-row{display:grid;grid-template-columns:1fr auto;gap:18px;align-items:center;padding:14px 0;border-top:1px solid rgba(120,140,190,.16)}
+.set-card .section-title+.set-row{border-top:0;padding-top:4px}
+.set-txt{display:flex;flex-direction:column;gap:3px;min-width:0}
+.set-txt b{font-size:14px;color:#1d2a4d}
+.set-txt span{font-size:12.5px;line-height:1.45;color:#6a7691}
+.set-row.warn .set-txt span{color:#98631a}
+.set-ctl{display:flex;align-items:center;gap:8px;flex:0 0 auto}
+.set-ctl em{font-style:normal;font-size:12px;color:#7a869f}
+.set-ctl input[type=time],.set-ctl input[type=number],.set-ctl select{height:42px;min-width:118px;border-radius:12px;border:1px solid rgba(120,140,190,.35);background:rgba(255,255,255,.85);padding:0 12px;font:inherit;font-size:14px;color:#1d2a4d}
+.set-ctl input[type=number]{min-width:86px;width:86px}
+.set-ctl input:focus,.set-ctl select:focus,.set-wide input:focus{outline:2px solid rgba(49,94,200,.4);border-color:#315ec8}
+.set-wide{display:flex;flex-direction:column;gap:6px;padding:14px 0 4px;border-top:1px solid rgba(120,140,190,.16);font-weight:700;font-size:14px;color:#1d2a4d}
+.set-card .section-title+.set-wide{border-top:0;padding-top:4px}
+.set-wide small{font-weight:500;color:#7a869f;font-size:12px}
+.set-wide input{height:44px;border-radius:12px;border:1px solid rgba(120,140,190,.35);background:rgba(255,255,255,.85);padding:0 12px;font:inherit;font-weight:500;font-size:14px}
+.set-foot{display:flex;gap:10px;flex-wrap:wrap;margin-top:14px;padding-top:14px;border-top:1px solid rgba(120,140,190,.16)}
+.set-status{margin-top:12px;padding:10px 12px;border-radius:12px;font-size:12.5px}
+.set-status.ok{background:rgba(211,247,232,.7);color:#07694f}
+.set-status.bad{background:rgba(255,226,226,.85);color:#9b2a2a}
+.sw{position:relative;display:inline-block;width:46px;height:26px;flex:0 0 auto;cursor:pointer}
+.sw input{position:absolute;inset:0;opacity:0;width:100%!important;height:100%!important;margin:0;cursor:pointer;z-index:1}
+.sw i{position:absolute;inset:0;border-radius:99px;background:#c5cde0;transition:background .18s}
+.sw i::after{content:"";position:absolute;top:3px;left:3px;width:20px;height:20px;border-radius:50%;background:#fff;box-shadow:0 1px 4px rgba(0,0,0,.25);transition:transform .18s}
+.sw input:checked+i{background:#315ec8}
+.sw input:checked+i::after{transform:translateX(20px)}
+.sw input:focus-visible+i{outline:2px solid #315ec8;outline-offset:2px}
+.set-save{position:sticky;bottom:12px;z-index:20;display:flex;align-items:center;gap:14px;margin-top:16px;padding:12px 16px;border-radius:16px;background:rgba(255,255,255,.88);backdrop-filter:blur(12px);border:1px solid rgba(120,140,190,.25);box-shadow:0 10px 30px rgba(40,60,120,.14)}
+@media (max-width:640px){.set-row{grid-template-columns:1fr;gap:10px}.set-ctl{justify-self:start}.set-save .muted{display:none}.set-tab{padding:9px 12px}}
