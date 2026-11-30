@@ -303,7 +303,10 @@ function settingsHTML(){
  const grp=(t,inner)=>'<div class="card pad set-card"><div class="section-title"><h3>'+t+'</h3></div>'+inner+'</div>';
  const tabs=[['rules','Attendance'],['kiosk','Kiosk & Mayors'],['telegram','Telegram'],['privacy','Public & Privacy'],['sheets','Google Sheets']];
  const P={};
- P.rules=grp('Late &amp; lagging',
+ P.rules=grp('Maintenance Mode',
+    '<div class="notice '+(d.maintenance_mode?'warn':'')+'"><strong>'+(d.maintenance_mode?'Attendance recording paused':'Attendance recording enabled')+'</strong></div>'+
+    row('Pause attendance recording','Temporarily block new attendance entries at all stations. Existing records remain available. Save settings to apply.',sw('maintenance_mode',d.maintenance_mode),true))+
+  grp('Late &amp; lagging',
    row('Late cutoff','A first Time IN after this time counts as late.',tm('late_cutoff',d.late_cutoff,1))+
    row('Lagging threshold','A section is “lagging” when it is this many points below the school-wide rate.','<input type="number" name="lag_points" min="1" max="50" step="1" value="'+esc(d.lag_points)+'" required><em>points</em>'))+
  grp('Allowed scan times <small>(PHT, empty = no limit)</small>',
@@ -360,9 +363,10 @@ function settingsHTML(){
 }
 async function saveSettings(form){
  const f=form.elements,g=n=>f[n].value;
- const p={lag_points:parseInt(g('lag_points'),10),late_cutoff:g('late_cutoff'),summary_time:g('summary_time'),eod_time:g('eod_time'),lag_start_hour:parseInt(g('lag_start_hour'),10),lag_end_hour:parseInt(g('lag_end_hour'),10),lag_interval:parseInt(g('lag_interval'),10),telegram_enabled:f.telegram_enabled.checked,student_notifications:f.student_notifications.checked,correction_alerts:f.correction_alerts.checked,mayor_notifications:f.mayor_notifications.checked,mayor_reminder_time:g('mayor_reminder_time'),parent_absent_alerts:f.parent_absent_alerts.checked,parent_alert_time:g('parent_alert_time'),public_stats:f.public_stats.checked,mayor_selfie:f.mayor_selfie.checked,time_out_opens_at:g('time_out_opens_at')||'',time_in_opens_at:g('time_in_opens_at')||'',time_in_closes_at:g('time_in_closes_at')||'',time_out_closes_at:g('time_out_closes_at')||'',sheets_sync_enabled:f.sheets_sync_enabled.checked,sheets_spreadsheet_id:((g('sheets_spreadsheet_id')||'').match(/\/d\/([A-Za-z0-9_-]+)/)||[0,(g('sheets_spreadsheet_id')||'').trim()])[1],kiosk_announcement:g('kiosk_announcement')||'',time_out_cooldown_minutes:Math.max(0,Math.min(600,parseInt(f.time_out_cooldown_minutes.value,10)||0)),mayor_auto_attendance:f.mayor_auto_attendance.checked,public_id_check:f.public_id_check.checked,public_id_photo:f.public_id_photo.checked};
+ const p={maintenance_mode:f.maintenance_mode.checked,lag_points:parseInt(g('lag_points'),10),late_cutoff:g('late_cutoff'),summary_time:g('summary_time'),eod_time:g('eod_time'),lag_start_hour:parseInt(g('lag_start_hour'),10),lag_end_hour:parseInt(g('lag_end_hour'),10),lag_interval:parseInt(g('lag_interval'),10),telegram_enabled:f.telegram_enabled.checked,student_notifications:f.student_notifications.checked,correction_alerts:f.correction_alerts.checked,mayor_notifications:f.mayor_notifications.checked,mayor_reminder_time:g('mayor_reminder_time'),parent_absent_alerts:f.parent_absent_alerts.checked,parent_alert_time:g('parent_alert_time'),public_stats:f.public_stats.checked,mayor_selfie:f.mayor_selfie.checked,time_out_opens_at:g('time_out_opens_at')||'',time_in_opens_at:g('time_in_opens_at')||'',time_in_closes_at:g('time_in_closes_at')||'',time_out_closes_at:g('time_out_closes_at')||'',sheets_sync_enabled:f.sheets_sync_enabled.checked,sheets_spreadsheet_id:((g('sheets_spreadsheet_id')||'').match(/\/d\/([A-Za-z0-9_-]+)/)||[0,(g('sheets_spreadsheet_id')||'').trim()])[1],kiosk_announcement:g('kiosk_announcement')||'',time_out_cooldown_minutes:Math.max(0,Math.min(600,parseInt(f.time_out_cooldown_minutes.value,10)||0)),mayor_auto_attendance:f.mayor_auto_attendance.checked,public_id_check:f.public_id_check.checked,public_id_photo:f.public_id_photo.checked};
  if(!(p.lag_points>=1&&p.lag_points<=50))return toast('Lagging threshold must be between 1 and 50.',true);
  if(p.lag_start_hour>=p.lag_end_hour)return toast('Lag alerts must stop after they start.',true);
+ if(p.maintenance_mode!==Boolean(state.settings.data.maintenance_mode)&&!confirm(p.maintenance_mode?'Pause attendance recording at ALL stations?':'Resume attendance recording at all stations?'))return;
  state.settings.busy=true;render();
  try{
   if(state.demo){Object.assign(state.settings.data,p);}
