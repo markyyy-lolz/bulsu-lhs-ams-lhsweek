@@ -6,7 +6,7 @@ const sb = createClient(SB_URL, SB_KEY, { auth: { persistSession: true, autoRefr
 const root = document.getElementById('app');
 const state = {
   demo: false, user: null, role: null, page: 'overview', loading: false,
-  students: [], logs: [], classes: [], assignments: [], classId: null, lastResult: null, query: '', photoStatus: null, photoFilter: 'all', photoChecking: false, recordDate: todayPH(),
+  students: [], logs: [], classes: [], assignments: [], classId: null, lastResult: null, query: '', photoStatus: null, photoFilter: 'all', sdGrade: '', sdSection: '', sdStatus: '', sdPage: 1, photoChecking: false, recordDate: todayPH(),
   busy: false, mobileNav: false, loginMode:'email', otpSent:false, otpEmail:'', showPasswordSetup:false,
   live:{data:null,error:null,at:null,busy:false},corr:{data:[],error:null,busy:false},tgLink:null,settings:{data:null,error:null,busy:false},
   schoolYears:[],activeSchoolYearId:null,activeSchoolYearLabel:'',recordSchoolYearId:null,yearPreview:null,yearRoster:null,
@@ -756,18 +756,45 @@ function studentsHTML(){
  if(state.role!=='official')return '<div class="notice">LSC Official access required.</div>';
  const q=state.query.toLowerCase().trim();
  const ps=state.photoStatus,photoOf=s=>!ps?'?':ps.have.has(s.student_id)?'yes':ps.unknown.has(s.student_id)?'?':'no';
- const rows=state.students.filter(s=>(!q||s.student_id.includes(q)||s.full_name.toLowerCase().includes(q)||(s.section||'').toLowerCase().includes(q))&&(state.photoFilter==='all'||(state.photoFilter==='missing'&&s.active&&photoOf(s)==='no')||(state.photoFilter==='has'&&photoOf(s)==='yes')));
- const pending=state.students.filter(x=>x.id_origin==='generated_pending_verification').length;
- const actv=state.students.filter(s=>s.active),nHave=ps?actv.filter(s=>photoOf(s)==='yes').length:0,nMiss=ps?actv.filter(s=>photoOf(s)==='no').length:0;
- return header('Student Directory','Review imported masterlists, verify each Student ID, and manage enrollment status.','<button class="btn" data-act="addStudent">+ Add Student</button>')+
+ const gr=state.sdGrade||'',sec=state.sdSection||'',stt=state.sdStatus||'';
+ const all=state.students;
+ const grades=[...new Set(all.map(s=>s.grade_level).filter(Boolean))].sort((x,y)=>String(x).localeCompare(String(y),undefined,{numeric:true}));
+ const sections=[...new Set(all.filter(s=>!gr||s.grade_level===gr).map(s=>s.section).filter(Boolean))].sort((x,y)=>String(x).localeCompare(String(y),undefined,{numeric:true}));
+ const rows=all.filter(s=>(!q||s.student_id.includes(q)||s.full_name.toLowerCase().includes(q)||(s.section||'').toLowerCase().includes(q))
+  &&(!gr||s.grade_level===gr)&&(!sec||s.section===sec)&&(!stt||(stt==='active'?s.active:!s.active))
+  &&(state.photoFilter==='all'||(state.photoFilter==='missing'&&s.active&&photoOf(s)==='no')||(state.photoFilter==='has'&&photoOf(s)==='yes')));
+ const pending=all.filter(x=>x.id_origin==='generated_pending_verification').length;
+ const actv=all.filter(s=>s.active),nHave=ps?actv.filter(s=>photoOf(s)==='yes').length:0,nMiss=ps?actv.filter(s=>photoOf(s)==='no').length:0;
+ const PER=50,pages=Math.max(1,Math.ceil(rows.length/PER)),pg=Math.min(Math.max(1,state.sdPage||1),pages);
+ const slice=rows.slice((pg-1)*PER,pg*PER);
+ const opt=(v,l,cur)=>'<option value="'+esc(v)+'"'+(String(v)===String(cur)?' selected':'')+'>'+esc(l)+'</option>';
+ const ini=n=>{const p=String(n||'?').split(',');return ((p[0]||'?').trim()[0]||'?')+(((p[1]||'').trim()[0])||'');};
+ const chip=(n,l,cls)=>'<div class="sd-chip '+(cls||'')+'"><b>'+n+'</b><span>'+l+'</span></div>';
+ const stats='<div class="sd-stats">'+chip(all.length,'Students')+chip(actv.length,'Active')+
+  (ps?chip(nHave,'With photo','ok')+chip(nMiss,'No photo',nMiss?'bad':'ok'):chip('—','Photos not checked'))+
+  (pending?chip(pending,'Unverified ID','warn'):'')+'</div>';
+ const pager=rows.length>PER?'<div class="sd-pager"><span class="muted small">Showing '+((pg-1)*PER+1)+'–'+Math.min(pg*PER,rows.length)+' of '+rows.length+'</span><div><button type="button" class="btn btn-secondary" data-act="sdPage" data-p="'+(pg-1)+'"'+(pg<=1?' disabled':'')+'>← Prev</button><span class="sd-pg">Page '+pg+' / '+pages+'</span><button type="button" class="btn btn-secondary" data-act="sdPage" data-p="'+(pg+1)+'"'+(pg>=pages?' disabled':'')+'>Next →</button></div></div>':'<div class="sd-pager"><span class="muted small">'+rows.length+' student'+(rows.length===1?'':'s')+'</span></div>';
+ const filtered=!!(q||gr||sec||stt||state.photoFilter!=='all');
+ return header('Student Directory','Find students, check who has a photo, and manage enrollment.','<button class="btn" data-act="addStudent">+ Add Student</button>')+
  (pending?'<div class="notice warn" style="margin-bottom:16px"><strong>'+pending+' generated attendance IDs require verification.</strong> The imported numbers are not official university Student IDs. Imported students are inactive until an LSC Official verifies an ID and explicitly activates the record. Do not use unverified IDs for real attendance.</div>':'')+
- '<div class="card pad"><div class="toolbar"><label class="field search">Find a student<input type="search" id="studentSearch" placeholder="Search by name, ID or section" value="'+esc(state.query)+'"></label><label class="field">Photo<select id="photoFilter"><option value="all"'+(state.photoFilter==='all'?' selected':'')+'>All students</option><option value="missing"'+(state.photoFilter==='missing'?' selected':'')+'>No photo only</option><option value="has"'+(state.photoFilter==='has'?' selected':'')+'>With photo only</option></select></label><button type="button" class="btn btn-secondary" data-act="checkPhotos"'+(state.photoChecking?' disabled':'')+'>'+(state.photoChecking?'Checking…':'↻ Check photos')+'</button>'+(nMiss?'<button type="button" class="btn btn-secondary" data-act="noPhotoPdf">↓ No-photo list (PDF)</button><button type="button" class="btn btn-secondary" data-act="noPhotoCsv">↓ Excel (CSV)</button>':'')+'<span class="muted small">'+rows.length+' students'+(ps?' · <b style="color:#159c79">'+nHave+' with photo</b> · <b style="color:'+(nMiss?'#b3261e':'#159c79')+'">'+nMiss+' without</b>'+(ps.unknown.size?' · '+ps.unknown.size+' could not be checked':''):'')+'</span></div>'+
- '<div class="table-wrap"><table class="table"><thead><tr><th>Photo</th><th>Attendance ID</th><th>Full Name</th><th>Grade</th><th>Section</th><th>ID Source</th><th>Status</th><th>Action</th></tr></thead><tbody>'+
- rows.map(s=>{const p=photoOf(s);return '<tr><td>'+(p==='yes'?'<button class="linkbtn" data-act="previewPhoto" data-sid="'+esc(s.student_id)+'" data-name="'+esc(s.full_name)+'">✓ View</button>':p==='no'?'<span class="badge off">✗ No photo</span>':'<span class="muted small">—</span>')+'</td><td class="mono strong">'+esc(s.student_id)+'</td><td>'+esc(s.full_name)+'</td><td>'+esc(s.grade_level||'—')+'</td><td>'+esc(s.section||'—')+'</td>'+
- '<td><span class="badge '+(s.id_origin==='generated_pending_verification'?'out':'')+'">'+(s.id_origin==='generated_pending_verification'?'Temporary / Unverified':'Verified')+'</span></td>'+
- '<td><span class="badge '+(s.active?'':'off')+'">'+(s.active?'Active':'Inactive')+'</span></td>'+
- '<td><button class="linkbtn" data-act="editStudent" data-id="'+esc(s.id)+'">Review / Edit</button></td></tr>';}).join('')+'</tbody></table></div>'+
- (rows.length?'':'<div class="empty">No matching students.</div>')+'</div>';
+ stats+
+ '<div class="card pad sd-card"><div class="sd-filters">'+
+ '<label class="field search">Find a student<input type="search" id="studentSearch" placeholder="Name, ID or section" value="'+esc(state.query)+'"></label>'+
+ '<label class="field">Grade<select data-sdf="sdGrade">'+opt('','All grades',gr)+grades.map(g=>opt(g,g,gr)).join('')+'</select></label>'+
+ '<label class="field">Section<select data-sdf="sdSection">'+opt('','All sections',sec)+sections.map(g=>opt(g,g,sec)).join('')+'</select></label>'+
+ '<label class="field">Status<select data-sdf="sdStatus">'+opt('','Any status',stt)+opt('active','Active',stt)+opt('inactive','Inactive',stt)+'</select></label>'+
+ '<label class="field">Photo<select id="photoFilter">'+opt('all','All students',state.photoFilter)+opt('missing','No photo only',state.photoFilter)+opt('has','With photo only',state.photoFilter)+'</select></label>'+
+ '</div><div class="sd-actions"><button type="button" class="btn btn-secondary" data-act="checkPhotos"'+(state.photoChecking?' disabled':'')+'>'+(state.photoChecking?'Checking photos…':'↻ Check photos')+'</button>'+
+ (nMiss?'<button type="button" class="btn btn-secondary" data-act="noPhotoPdf">↓ No-photo list (PDF)</button><button type="button" class="btn btn-secondary" data-act="noPhotoCsv">↓ No-photo list (Excel)</button>':'')+
+ (filtered?'<button type="button" class="linkbtn" data-act="sdClear">Clear filters</button>':'')+'</div>'+
+ '<div class="table-wrap sd-wrap"><table class="table sd-table"><thead><tr><th>Student</th><th>Grade &amp; section</th><th>Photo</th><th>Status</th><th></th></tr></thead><tbody>'+
+ slice.map(s=>{const p=photoOf(s),unv=s.id_origin==='generated_pending_verification';
+  return '<tr class="'+(s.active?'':'sd-off')+'"><td><div class="sd-who"><span class="sd-av">'+esc(ini(s.full_name))+'</span><div><div class="sd-name">'+esc(s.full_name)+'</div><div class="sd-id mono">'+esc(s.student_id)+(unv?' <span class="badge out">Unverified ID</span>':'')+'</div></div></div></td>'+
+  '<td>'+esc(s.grade_level||'—')+'<div class="muted small">'+esc(s.section||'—')+'</div></td>'+
+  '<td>'+(p==='yes'?'<button class="linkbtn" data-act="previewPhoto" data-sid="'+esc(s.student_id)+'" data-name="'+esc(s.full_name)+'">✓ View</button>':p==='no'?'<span class="badge off">✗ No photo</span>':'<span class="muted small">—</span>')+'</td>'+
+  '<td><span class="badge '+(s.active?'':'off')+'">'+(s.active?'Active':'Inactive')+'</span></td>'+
+  '<td class="sd-end"><button class="linkbtn" data-act="editStudent" data-id="'+esc(s.id)+'">Edit</button></td></tr>';}).join('')+'</tbody></table></div>'+
+ (rows.length?'':'<div class="empty">No matching students.</div>')+pager+'</div>';
 }
 function schoolYearsHTML(){
  if(state.role!=='official')return '<div class="notice">LSC Official access required.</div>';
@@ -1182,6 +1209,8 @@ document.addEventListener('click',async e=>{
  if(act==='noPhotoPdf'){noPhotoPdf();return;}
  if(act==='noPhotoCsv'){noPhotoCsv();return;}
  if(act==='checkPhotos'){state.photoStatus=null;void loadPhotoStatus();return;}
+ if(act==='sdPage'){state.sdPage=Number(b.dataset.p)||1;render();document.querySelector('.sd-card')?.scrollIntoView({block:'start'});return;}
+ if(act==='sdClear'){state.query='';state.sdGrade='';state.sdSection='';state.sdStatus='';state.photoFilter='all';state.sdPage=1;render();return;}
  if(act==='previewPhoto'){void previewStudentPhoto(b.dataset.sid,b.dataset.name);return;}
  if(act==='editStudent')studentModal(state.students.find(s=>s.id===b.dataset.id));
  if(act==='revokeRole')await revokeRole(b.dataset.id);
@@ -1196,10 +1225,10 @@ document.addEventListener('keydown',e=>{
   document.querySelector('.hamb')?.focus();
  }
 });
-root.addEventListener('change',e=>{if(e.target.id==='photoFilter'){state.photoFilter=e.target.value;render();return;}if(e.target.id==='clFile'&&e.target.files?.[0]){const f=e.target.files[0];e.target.value='';void importSexCsv(f);return;}if(e.target.id==='corrKind'){const rm=e.target.value==='REMOVE';document.getElementById('corrTimeWrap').hidden=rm;document.getElementById('corrEventWrap').hidden=!rm;document.getElementById('corrLoadBtn').hidden=!rm;const t=document.querySelector('#corrForm [name=time]');if(t)t.required=!rm;}if(e.target.id==='roleSelect'){const wrap=document.getElementById('roleClassWrap');if(wrap){wrap.hidden=e.target.value==='official';const sw=document.getElementById('roleStudentWrap');if(sw)sw.hidden=e.target.value==='official';document.getElementById('roleClassSelect').required=e.target.value==='class_mayor';}}});
+root.addEventListener('change',e=>{if(e.target.dataset&&e.target.dataset.sdf){const k=e.target.dataset.sdf;state[k]=e.target.value;if(k==='sdGrade')state.sdSection='';state.sdPage=1;render();return;}if(e.target.id==='photoFilter'){state.photoFilter=e.target.value;state.sdPage=1;render();return;}if(e.target.id==='clFile'&&e.target.files?.[0]){const f=e.target.files[0];e.target.value='';void importSexCsv(f);return;}if(e.target.id==='corrKind'){const rm=e.target.value==='REMOVE';document.getElementById('corrTimeWrap').hidden=rm;document.getElementById('corrEventWrap').hidden=!rm;document.getElementById('corrLoadBtn').hidden=!rm;const t=document.querySelector('#corrForm [name=time]');if(t)t.required=!rm;}if(e.target.id==='roleSelect'){const wrap=document.getElementById('roleClassWrap');if(wrap){wrap.hidden=e.target.value==='official';const sw=document.getElementById('roleStudentWrap');if(sw)sw.hidden=e.target.value==='official';document.getElementById('roleClassSelect').required=e.target.value==='class_mayor';}}});
 root.addEventListener('input',e=>{
  if(e.target.id==='studentSearch'){
-  state.query=e.target.value;
+  state.query=e.target.value;state.sdPage=1;
   const sel=e.target.selectionStart;
   render();
   const next=document.getElementById('studentSearch');next?.focus();next?.setSelectionRange(sel,sel);
