@@ -21,6 +21,8 @@ const signOutButton = $('#stationSignOut');
 
 const state = {
   maintenance: false,
+  mayorSession: null,
+  endingSession: false,
   authorized: false,
   operatorEmail: '',
   operatorRole: '',
@@ -247,7 +249,9 @@ function updateStation() {
   }
   if(state.maintenance&&!state.demo&&state.authorized){stationLabel.textContent='Maintenance Mode';stationDetail.textContent='Attendance recording is temporarily paused.';}
   stationDot.classList.toggle('ok',state.demo||(state.authorized&&!state.maintenance));
-  recordButton.disabled=state.busy||(!state.demo&&(!state.authorized||state.maintenance));
+  const sessionLocked=!state.demo&&state.operatorRole==='class_mayor'&&!['ACTIVE','DISABLED','SKIPPED'].includes(state.mayorSession);
+  recordButton.disabled=state.busy||state.endingSession||sessionLocked||(!state.demo&&(!state.authorized||state.maintenance));
+  if(signOutButton){signOutButton.textContent=state.operatorRole==='class_mayor'?'Time OUT & Sign Out':'Sign out attendance station';signOutButton.disabled=state.endingSession||state.busy;}
   studentInput.disabled=!state.demo&&state.maintenance;
   demoButton.textContent=state.demo?'Exit Demo Mode':'Try Demo Mode';
   activationNotice.hidden=state.demo||(state.authorized&&!state.maintenance);
@@ -317,7 +321,7 @@ window.addEventListener('online',()=>{renderSyncBar();checkAuthorization().then(
 window.addEventListener('offline',renderSyncBar);
 setInterval(()=>{if(getQueue().length&&navigator.onLine)flushQueue();},15000);
 async function checkAuthorization() {
-  if(state.demo)return;
+  if(state.demo||state.endingSession)return;
   const prev={authorized:state.authorized,operatorEmail:state.operatorEmail,operatorRole:state.operatorRole,operatorClass:state.operatorClass,operatorScope:state.operatorScope,operatorExpires:state.operatorExpires};
   let offlineFail=false;
   try {
@@ -326,6 +330,7 @@ async function checkAuthorization() {
     if(error&&isNetworkError(error))throw error;
     state.authorized=false;state.operatorEmail='';state.operatorRole='';state.operatorClass='';state.operatorScope='';state.operatorExpires='';updateStation();
     if(error||!user){
+      state.mayorSession=null;
       updateStation();
       if(camera.mode==='camera'){
         stopCamera();
@@ -366,7 +371,7 @@ async function checkAuthorization() {
     stopCamera();
     scannerMessage('Your attendance session is no longer authorized. Sign in again.',true);
   }
-  if(state.authorized&&state.operatorRole==='class_mayor')selfieGate();
+  if(state.authorized&&state.operatorRole==='class_mayor'&&!state.endingSession)await selfieGate();
 }
 // ===== Last 5 scans (shown under the result so a wrong scan can be spotted later) =====
 const RECENT_KEY='lsc_recent_scans_v1';
@@ -577,7 +582,8 @@ function simulate(studentId) {
 }
 async function recordAttendance(event=null,scannedId=null) {
   if(event)event.preventDefault();
-  if(state.busy)return false;
+  if(state.busy||state.endingSession)return false;
+  if(!state.demo&&state.operatorRole==='class_mayor'&&!['ACTIVE','DISABLED','SKIPPED'].includes(state.mayorSession)){appendMessage('ERROR','Attendance session not ready',['Complete your session check-in first.']);return false;}
   if(state.maintenance&&!state.demo){appendMessage('ERROR','Maintenance Mode',['Attendance recording is temporarily paused. No record was created.']);return false;}
   const id=String(scannedId??studentInput.value).trim();
   if(!/^[0-9]{7,12}$/.test(id)){
@@ -700,12 +706,20 @@ demoButton.addEventListener('click',async()=>{
   studentInput.focus();
 });
 if(signOutButton)signOutButton.addEventListener('click',async()=>{
-  if(!window.confirm('Sign out of this supervised attendance station?'))return;
+  if(state.busy||state.endingSession)return;
+  const mayor=state.operatorRole==='class_mayor';
+  if(!window.confirm(mayor?'End attendance session? Your own Time OUT will be recorded before signing out.':'Sign out of this supervised attendance station?'))return;
+  state.endingSession=true;updateStation();
+  if(mayor){
+    try{await flushQueue();if(getQueue().length)throw new Error('Pending scans must sync before signing out.');const {data,error}=await client.rpc('lsc_mayor_attendance_session',{p_action:'end'});if(error)throw error;state.mayorSession='CLOSED';}
+    catch(e){state.endingSession=false;updateStation();appendMessage('ERROR','Time OUT not recorded',[e.message||'Please retry.']);return;}
+  }
   selectAttendanceMethod('manual');
   if(state.resetTimer)clearTimeout(state.resetTimer);
   releaseArrivalPhotoUrl();
   const {error}=await client.auth.signOut();
-  if(error){appendMessage('ERROR','Sign-out unavailable',[error.message]);return}
+  if(error){state.endingSession=false;updateStation();appendMessage('ERROR','Sign-out unavailable',[error.message]);return}
+  state.mayorSession=null;state.endingSession=false;try{sessionStorage.removeItem(SELFIE_DAY_KEY);localStorage.removeItem(AUTH_KEY)}catch{}
   confirmation.replaceChildren();
   studentInput.value='';
   await checkAuthorization();
@@ -723,6 +737,11 @@ window.addEventListener('pagehide',stopCamera);
 const SELFIE_DAY_KEY='lsc_selfie_day',SELFIE_Q_KEY='lsc_selfie_queue';
 const phtDay=()=>new Date(Date.now()+8*3600e3).toISOString().slice(0,10);
 let selfieBusy=false;
+async function beginMayorSession(){
+ if(state.demo||!state.authorized||state.operatorRole!=='class_mayor'||state.endingSession||state.mayorSession==='CLOSED'||!navigator.onLine)return;
+ try{const {data,error}=await client.rpc('lsc_mayor_attendance_session',{p_action:'start'});if(error)throw error;state.mayorSession=data.status;updateStation();}
+ catch(e){state.mayorSession=null;appendMessage('ERROR','Attendance session unavailable',[e.message||'Please contact an LSC Official.']);updateStation();}
+}
 async function flushSelfieQueue(){
   const q=readJSON(SELFIE_Q_KEY,null);if(!q)return;
   try{const {error}=await client.rpc('lsc_submit_selfie',{p_image:q.image||null,p_reason:q.reason||null,p_auto:false});
@@ -730,7 +749,7 @@ async function flushSelfieQueue(){
 }
 async function selfieGate(){
   if(selfieBusy||state.demo)return;
-  try{if(sessionStorage.getItem(SELFIE_DAY_KEY)==='1'){flushSelfieQueue();return;}}catch{}
+  try{if(sessionStorage.getItem(SELFIE_DAY_KEY)===phtDay()+':'+state.operatorEmail){await flushSelfieQueue();await beginMayorSession();return;}}catch{}
   selfieBusy=true;
   // Fail closed: if the server cannot be reached, fall back to the last known "required" answer.
   let required=false;
@@ -741,7 +760,7 @@ async function selfieGate(){
       if(!error){required=data===true;try{localStorage.setItem('lsc_selfie_req',required?'1':'0')}catch{}}
     }catch{}
   }
-  if(!required){selfieBusy=false;return;}
+  if(!required){await beginMayorSession();selfieBusy=false;return;}
   const wasCam=camera.mode==='camera';
   stopCamera();
   if(!document.getElementById('sgStyle')){
@@ -796,16 +815,16 @@ async function selfieGate(){
     q('#sgUse').disabled=true;q('#sgReasonGo').disabled=true;msg.textContent='Saving…';
     stopStream();
     try{
-      const {data:sub,error}=await client.rpc('lsc_submit_selfie',{p_image:image,p_reason:reason});
+      const {data:sub,error}=await client.rpc('lsc_submit_selfie',{p_image:image,p_reason:reason,p_auto:false});
       if(!error&&sub?.attendance==='IN')autoMsg='Your Time IN was recorded at '+new Date(sub.at||Date.now()).toLocaleTimeString('en-PH',{timeZone:'Asia/Manila',hour:'numeric',minute:'2-digit'})+'.';
       else if(!error&&sub?.attendance==='ALREADY')autoMsg='Your attendance for today was already recorded.';
       if(error&&isNetworkError(error))localStorage.setItem(SELFIE_Q_KEY,JSON.stringify({image,reason}));
       else if(error){msg.textContent='Could not save: '+error.message;busy=false;q('#sgUse').disabled=false;q('#sgReasonGo').disabled=false;return;}
     }catch{try{localStorage.setItem(SELFIE_Q_KEY,JSON.stringify({image,reason}))}catch{}}
-    try{sessionStorage.setItem(SELFIE_DAY_KEY,'1')}catch{}
+    try{sessionStorage.setItem(SELFIE_DAY_KEY,phtDay()+':'+state.operatorEmail)}catch{}
     q('#sgTitle').textContent='Thank you!';msg.textContent='Check-in recorded. '+(autoMsg||'Opening attendance…');
     await new Promise(r=>setTimeout(r,autoMsg?2200:700));
-    ov.remove();selfieBusy=false;
+    ov.remove();await beginMayorSession();selfieBusy=false;
     if(wasCam)startCamera();
   };
   const showReason=()=>{
@@ -849,7 +868,6 @@ window.addEventListener('kiosk:id',e=>{if(!state.busy)void recordAttendance(null
 updateClock();setInterval(updateClock,1000);
 // Expiring or revoked approval is always checked again by the database for every entry.
 setInterval(()=>{if(!document.hidden&&!state.demo&&!state.busy)checkAuthorization()},120000);
-try{if(readJSON(AUTH_KEY,null)?.role==='class_mayor'&&localStorage.getItem('lsc_selfie_req')==='1')selfieGate();}catch{}
 updateStation();checkAuthorization().then(()=>{void refreshKioskInfo();studentInput.focus();});
 setInterval(()=>{if(!document.hidden&&state.authorized&&!state.demo)void refreshKioskInfo();},15000);
 window.addEventListener('online',()=>void refreshKioskInfo());
