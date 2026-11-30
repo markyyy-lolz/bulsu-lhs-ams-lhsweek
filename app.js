@@ -270,56 +270,68 @@ function settingsHTML(){
  const hourOpts=(sel,from,to)=>{let o='';for(let h=from;h<=to;h++){const l=((h+11)%12+1)+(h%24<12||h===24?' AM':' PM');o+='<option value="'+h+'"'+(h===sel?' selected':'')+'>'+(h===24?'12 AM (end of day)':l)+'</option>';}return o;};
  const intervalOpts=[5,10,15,20,30,60].map(v=>'<option value="'+v+'"'+(v===d.lag_interval?' selected':'')+'>Every '+(v===60?'hour':v+' minutes')+'</option>').join('');
  const subs=d.subscribers||[];
- return header('Admin Settings','Change thresholds, the late cutoff, Telegram report times and the join code')+
- '<form id="settingsForm" class="stack"><div class="two-col" style="margin-top:0">'+
- '<div class="card pad"><div class="section-title"><h3>Attendance Rules</h3></div><div class="stack">'+
- '<label class="field">Lagging threshold (percentage points)<input type="number" name="lag_points" min="1" max="50" step="1" value="'+esc(d.lag_points)+'" required></label>'+
- '<p class="muted small" style="margin:-6px 0 0">A section is “lagging” when its attendance is this many points below the school-wide rate.</p>'+
- '<label class="field">Late cutoff time (PHT)<input type="time" name="late_cutoff" value="'+esc(d.late_cutoff)+'" required></label>'+
- '<p class="muted small" style="margin:-6px 0 0">A student whose first Time IN is after this time counts as late on the Live Dashboard and in the Telegram reports.</p></div></div>'+
- '<div class="card pad"><div class="section-title"><h3>Telegram Reports</h3><span class="muted small">Philippine time</span></div><div class="stack">'+
- '<label class="field check-field"><input type="checkbox" name="telegram_enabled"'+(d.telegram_enabled?' checked':'')+'> <span>Send Telegram reports and alerts</span></label>'+
- '<label class="field check-field"><input type="checkbox" name="student_notifications"'+(d.student_notifications?' checked':'')+'> <span>Notify students/parents on Time IN/OUT ('+(d.student_links||0)+' linked chats)</span></label>'+
- '<label class="field check-field"><input type="checkbox" name="correction_alerts"'+(d.correction_alerts?' checked':'')+'> <span>Send correction requests to linked officials ('+(d.official_links||0)+' linked)</span></label>'+
- '<label class="field check-field"><input type="checkbox" name="mayor_notifications"'+(d.mayor_notifications?' checked':'')+'> <span>Send class mayors a “who has not scanned in” reminder ('+(d.mayor_links||0)+' linked)</span></label>'+
- '<label class="field">Mayor reminder time<input type="time" name="mayor_reminder_time" value="'+esc(d.mayor_reminder_time||'08:30')+'" required></label>'+
- '<label class="field check-field"><input type="checkbox" name="public_stats"'+(d.public_stats?' checked':'')+'> <span>Show the public stats screen (<a href="./stats.html" target="_blank" rel="noopener">stats.html</a>) — counts per grade only, no names. Anyone with the link can see it while this is on.</span></label>'+
- '<label class="field check-field"><input type="checkbox" name="public_id_check"'+(d.public_id_check?' checked':'')+'> <span>Open the public ID check (<a href="./test.html" target="_blank" rel="noopener">test.html</a>) — students type or scan their ID, no sign-in. Shows only a partly hidden name and class, 15 tries per 10 minutes per device.</span></label>'+
- '<label class="field check-field"><input type="checkbox" name="public_id_photo"'+(d.public_id_photo?' checked':'')+'> <span>Also show the student\'s photo on the public ID check. Anyone who knows or guesses an ID number can see that photo. Needs school approval.</span></label>'+
- '<label class="field check-field"><input type="checkbox" name="mayor_auto_attendance"'+(d.mayor_auto_attendance?' checked':'')+'> <span>Class mayors: after the selfie, automatically record the mayor\'s own Time IN (once per day). Set each mayor\'s Student ID under Officials. The selfie is a check by people, not automatic face matching.</span></label>'+
- '<label class="field" style="grid-column:1/-1">Kiosk announcement (shown on the kiosk idle screen, max 140 characters, empty = none)<input type="text" name="kiosk_announcement" maxlength="140" value="'+esc(d.kiosk_announcement||'')+'" placeholder="e.g. Welcome to LHS Week! Please have your ID ready."></label>'+
-'<label class="field check-field" style="grid-column:1/-1"><input type="checkbox" name="sheets_sync_enabled"'+(d.sheets_sync_enabled?' checked':'')+'> <span>Google Sheets copy: sync today\'s attendance (one tab per section + Summary) every 5 minutes, 5 AM–7 PM PHT. Share the sheet only with advisers\' emails — never "anyone with the link" (student data).</span></label>'+
-'<label class="field" style="grid-column:1/-1">Google Sheet link or ID (share it as Editor with the service account email of the Google Drive integration)<input type="text" name="sheets_spreadsheet_id" value="'+esc(d.sheets_spreadsheet_id||'')+'" placeholder="https://docs.google.com/spreadsheets/d/…"></label>'+
-(d.sheets_last_status?'<div class="muted" style="grid-column:1/-1;margin:-4px 0 8px">Last sync: '+esc(d.sheets_last_status)+'</div>':'')+
-'<label class="field">Time IN opens at (PHT, empty = any time)<input type="time" name="time_in_opens_at" value="'+esc(d.time_in_opens_at||'')+'"></label>'+
-'<label class="field">Time IN closes at (PHT, empty = no limit; scans after this are rejected)<input type="time" name="time_in_closes_at" value="'+esc(d.time_in_closes_at||'')+'"></label>'+
-'<label class="field">Time OUT opens at (PHT, empty = any time)<input type="time" name="time_out_opens_at" value="'+esc(d.time_out_opens_at||'')+'"></label>'+
-'<label class="field">Time OUT closes at (PHT, empty = no limit)<input type="time" name="time_out_closes_at" value="'+esc(d.time_out_closes_at||'')+'"></label>'+
-'<label class="field">Minutes after Time IN before Time OUT is allowed (0 = no wait)<input type="number" name="time_out_cooldown_minutes" min="0" max="600" step="5" value="'+esc(d.time_out_cooldown_minutes??60)+'"></label>'+
- '<label class="field check-field"><input type="checkbox" name="mayor_selfie"'+(d.mayor_selfie?' checked':'')+'> <span>Class mayors must take a selfie every time they open the Attendance page (once per browser session). Photos are visible to LSC officials only and deleted after 7 days. Needs school approval (minors).</span></label>'+
- '<div style="margin:-4px 0 10px"><button type="button" class="btn btn-secondary" data-act="mayorCheckins">View today\'s mayor check-ins</button></div>'+
- '<label class="field check-field"><input type="checkbox" name="parent_absent_alerts"'+(d.parent_absent_alerts?' checked':'')+'> <span>Tell linked parents when no Time IN is recorded yet ('+(d.student_links||0)+' linked chats)</span></label>'+
- '<label class="field">Parent alert time (PHT)<input type="time" name="parent_alert_time" value="'+esc(d.parent_alert_time||'08:00')+'" required></label>'+
- '<p class="muted small" style="margin:-6px 0 0">Off by default. Each parent gets one message a day, and a section where nobody has scanned in yet is skipped. Get the school’s approval of the wording first.</p>'+
- '<div class="set-grid"><label class="field">Morning summary<input type="time" name="summary_time" value="'+esc(d.summary_time)+'" required></label>'+
- '<label class="field">End-of-day report<input type="time" name="eod_time" value="'+esc(d.eod_time)+'" required></label>'+
- '<label class="field">Lag alerts start<select name="lag_start_hour">'+hourOpts(d.lag_start_hour,0,23)+'</select></label>'+
- '<label class="field">Lag alerts stop<select name="lag_end_hour">'+hourOpts(d.lag_end_hour,1,24)+'</select></label></div>'+
- '<label class="field">Check for lagging sections<select name="lag_interval">'+intervalOpts+'</select></label></div></div></div>'+
- '<div><button class="btn" type="submit">'+(S.busy?'Saving…':'Save Settings')+'</button> <span class="muted small">Saving also updates the Telegram schedule.</span></div></form>'+
- '<div style="margin-top:16px">'+tgLinkCard()+'</div>'+
- '<div class="two-col" style="margin-top:16px"><div class="card pad"><div class="section-title"><h3>Telegram Join Code</h3></div>'+
+ const tab=state.settingsTab||'rules';
+ const sw=(n,on)=>'<label class="sw"><input type="checkbox" name="'+n+'"'+(on?' checked':'')+'><i></i></label>';
+ const row=(t,desc,ctl,warn)=>'<div class="set-row'+(warn?' warn':'')+'"><div class="set-txt"><b>'+t+'</b>'+(desc?'<span>'+desc+'</span>':'')+'</div><div class="set-ctl">'+ctl+'</div></div>';
+ const tm=(n,v,req)=>'<input type="time" name="'+n+'" value="'+esc(v||'')+'"'+(req?' required':'')+'>';
+ const panel=(id,inner)=>'<section class="set-panel" data-panel="'+id+'"'+(id===tab?'':' hidden')+'>'+inner+'</section>';
+ const grp=(t,inner)=>'<div class="card pad set-card"><div class="section-title"><h3>'+t+'</h3></div>'+inner+'</div>';
+ const tabs=[['rules','Attendance'],['kiosk','Kiosk & Mayors'],['telegram','Telegram'],['privacy','Public & Privacy'],['sheets','Google Sheets']];
+ const P={};
+ P.rules=grp('Late &amp; lagging',
+   row('Late cutoff','A first Time IN after this time counts as late.',tm('late_cutoff',d.late_cutoff,1))+
+   row('Lagging threshold','A section is “lagging” when it is this many points below the school-wide rate.','<input type="number" name="lag_points" min="1" max="50" step="1" value="'+esc(d.lag_points)+'" required><em>points</em>'))+
+ grp('Allowed scan times <small>(PHT, empty = no limit)</small>',
+   row('Time IN opens','Scans before this time are rejected.',tm('time_in_opens_at',d.time_in_opens_at))+
+   row('Time IN closes','Scans after this are rejected, so late students would not be recorded. Leave empty to still record late arrivals.',tm('time_in_closes_at',d.time_in_closes_at),true)+
+   row('Time OUT opens','Earliest time a student can time out.',tm('time_out_opens_at',d.time_out_opens_at))+
+   row('Time OUT closes','Time OUT scans after this are rejected.',tm('time_out_closes_at',d.time_out_closes_at))+
+   row('Wait after Time IN','Minutes before Time OUT is allowed (0 = no wait).','<input type="number" name="time_out_cooldown_minutes" min="0" max="600" step="5" value="'+esc(d.time_out_cooldown_minutes??60)+'"><em>min</em>'));
+ P.kiosk=grp('Kiosk screen',
+   '<label class="set-wide">Idle-screen announcement <small>max 140 characters, empty = none</small><input type="text" name="kiosk_announcement" maxlength="140" value="'+esc(d.kiosk_announcement||'')+'" placeholder="e.g. Welcome to LHS Week! Please have your ID ready."></label>')+
+ grp('Class mayors',
+   row('Selfie check','Mayors take a selfie when they open the Attendance page (once per session). Visible to officials only, deleted after 7 days. Needs school approval (minors).',sw('mayor_selfie',d.mayor_selfie),true)+
+   row('Auto Time IN after selfie','Records the mayor’s own Time IN once a day. Set each mayor’s Student ID under Role Assignments. The selfie is a check by people, not face matching.',sw('mayor_auto_attendance',d.mayor_auto_attendance))+
+   '<div class="set-foot"><button type="button" class="btn btn-secondary" data-act="mayorCheckins">View today’s mayor check-ins</button></div>');
+ P.telegram=grp('Reports &amp; alerts <small>Philippine time</small>',
+   row('Telegram reports and alerts','Master switch for everything below.',sw('telegram_enabled',d.telegram_enabled))+
+   row('Time IN/OUT to students and parents',(d.student_links||0)+' linked chats',sw('student_notifications',d.student_notifications))+
+   row('Correction requests to officials',(d.official_links||0)+' linked',sw('correction_alerts',d.correction_alerts))+
+   row('Mayor “who has not scanned in” reminder',(d.mayor_links||0)+' linked',sw('mayor_notifications',d.mayor_notifications))+
+   row('Mayor reminder time','',tm('mayor_reminder_time',d.mayor_reminder_time||'08:30',1))+
+   row('Absent alert to parents','Off by default. One message a day; sections where nobody has scanned yet are skipped. Get the school’s approval of the wording first. ('+(d.student_links||0)+' linked chats)',sw('parent_absent_alerts',d.parent_absent_alerts),true)+
+   row('Parent alert time','',tm('parent_alert_time',d.parent_alert_time||'08:00',1))+
+   row('Morning summary','',tm('summary_time',d.summary_time,1))+
+   row('End-of-day report','',tm('eod_time',d.eod_time,1)))+
+ grp('Lagging-section checks',
+   row('Start','','<select name="lag_start_hour">'+hourOpts(d.lag_start_hour,0,23)+'</select>')+
+   row('Stop','','<select name="lag_end_hour">'+hourOpts(d.lag_end_hour,1,24)+'</select>')+
+   row('How often','','<select name="lag_interval">'+intervalOpts+'</select>'))+
+ tgLinkCard()+
+ '<div class="two-col"><div class="card pad"><div class="section-title"><h3>Join code</h3></div>'+
  '<p class="muted small">Officials send <span class="mono strong">/join CODE</span> to the bot to subscribe.</p>'+
  '<div class="join-code mono strong">'+esc(d.join_code||'—')+'</div>'+
- '<div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:12px"><button type="button" class="btn btn-secondary" data-act="copyJoin">Copy code</button><button type="button" class="btn btn-secondary" data-act="regenJoin">Generate new code</button></div>'+
+ '<div class="set-foot"><button type="button" class="btn btn-secondary" data-act="copyJoin">Copy code</button><button type="button" class="btn btn-secondary" data-act="regenJoin">Generate new code</button></div>'+
  '<p class="muted small" style="margin-top:12px">A new code stops anyone else from joining with the old one. People already subscribed stay subscribed until you remove them.</p></div>'+
- '<div class="card pad"><div class="section-title"><h3>Telegram Subscribers</h3><span class="muted small">'+subs.filter(x=>x.active).length+' active</span></div>'+
+ '<div class="card pad"><div class="section-title"><h3>Subscribers</h3><span class="muted small">'+subs.filter(x=>x.active).length+' active</span></div>'+
  (subs.length?'<div class="table-wrap"><table class="table"><thead><tr><th>Name</th><th>Status</th><th>Action</th></tr></thead><tbody>'+
  subs.map(x=>'<tr><td>'+esc(x.label||'(no name)')+'</td><td><span class="badge '+(x.active?'':'off')+'">'+(x.active?'Subscribed':'Removed')+'</span></td><td><button type="button" class="linkbtn" data-act="tgActive" data-id="'+esc(x.chat_id)+'" data-active="'+(x.active?'0':'1')+'">'+(x.active?'Remove':'Restore')+'</button></td></tr>').join('')+'</tbody></table></div>':'<div class="empty">Nobody has joined yet.</div>')+
- '</div></div>'+
- '<div class="card pad" style="margin-top:18px"><div class="section-title"><h3>Parent consent records</h3></div>'+
- '<p class="muted small" style="margin-top:0">When a parent or student links Telegram from the ID card, the bot shows a privacy notice and links only after they tap “I agree”. The agreement date and notice version are saved. Links made before this was added show no consent date.</p>'+
- '<div style="margin-top:12px"><button type="button" class="btn btn-secondary" data-act="consentLog">Download consent log (CSV)</button> <button type="button" class="btn btn-secondary" data-act="linkedChats">View linked chats</button></div></div>';
+ '</div></div>';
+ P.privacy=grp('Public pages',
+   row('Public stats screen','<a href="./stats.html" target="_blank" rel="noopener">stats.html</a> — counts per grade only, no names. Anyone with the link can see it while on.',sw('public_stats',d.public_stats))+
+   row('Public ID check','<a href="./test.html" target="_blank" rel="noopener">test.html</a> — students type or scan their ID, no sign-in. Shows a partly hidden name and class; 15 tries per 10 minutes per device.',sw('public_id_check',d.public_id_check))+
+   row('Show photo on the ID check','Anyone who knows or guesses an ID number can see that photo. Needs school approval.',sw('public_id_photo',d.public_id_photo),true))+
+ grp('Parent consent records',
+   '<p class="muted small" style="margin-top:0">When a parent or student links Telegram from the ID card, the bot shows a privacy notice and links only after they tap “I agree”. The agreement date and notice version are saved. Links made before this was added show no consent date.</p>'+
+   '<div class="set-foot"><button type="button" class="btn btn-secondary" data-act="consentLog">Download consent log (CSV)</button><button type="button" class="btn btn-secondary" data-act="linkedChats">View linked chats</button></div>');
+ P.sheets=grp('Google Sheets copy',
+   row('Sync today’s attendance','One tab per section plus a Summary, every 5 minutes, 5 AM–7 PM PHT. Share the sheet only with advisers’ emails, never “anyone with the link” (student data).',sw('sheets_sync_enabled',d.sheets_sync_enabled),true)+
+   '<label class="set-wide">Sheet link or ID <small>share it as Editor with the Google service account email</small><input type="text" name="sheets_spreadsheet_id" value="'+esc(d.sheets_spreadsheet_id||'')+'" placeholder="https://docs.google.com/spreadsheets/d/…"></label>'+
+   (d.sheets_last_status?'<div class="set-status '+(/^ERROR/.test(d.sheets_last_status)?'bad':'ok')+'">Last sync: '+esc(d.sheets_last_status)+'</div>':''));
+ return header('Admin Settings','Everything that controls attendance, the kiosk, Telegram and privacy')+
+ '<form id="settingsForm" class="settings-wrap"><nav class="set-tabs" role="tablist">'+tabs.map(t=>'<button type="button" role="tab" class="set-tab'+(t[0]===tab?' on':'')+'" data-act="setTab" data-tab="'+t[0]+'">'+t[1]+'</button>').join('')+'</nav>'+
+ tabs.map(t=>panel(t[0],'<div class="stack">'+P[t[0]]+'</div>')).join('')+
+ '<div class="set-save"><button class="btn" type="submit">'+(S.busy?'Saving…':'Save settings')+'</button><span class="muted small">Applies to every tab. Saving also updates the Telegram schedule.</span></div></form>';
 }
 async function saveSettings(form){
  const f=form.elements,g=n=>f[n].value;
@@ -1113,6 +1125,7 @@ document.addEventListener('click',async e=>{
  if(key){const input=document.getElementById('studentID');if(!input)return;const value=key.dataset.key;if(value==='Clear')input.value='';else if(value==='⌫')input.value=input.value.slice(0,-1);else input.value=(input.value+value).slice(0,12);input.focus();return;}
  const b=e.target.closest('[data-act]');if(!b)return;
  const act=b.dataset.act;
+ if(act==='setTab'){state.settingsTab=b.dataset.tab;document.querySelectorAll('.set-tab').forEach(x=>x.classList.toggle('on',x===b));document.querySelectorAll('.set-panel').forEach(x=>{x.hidden=x.dataset.panel!==b.dataset.tab;});return;}
  if(act==='usePasswordLogin'){state.loginMode='password';state.otpSent=false;render();}
  if(act==='useEmailLogin'){state.loginMode='email';state.otpSent=false;render();}
  if(act==='changeEmail'){state.otpSent=false;render();}
