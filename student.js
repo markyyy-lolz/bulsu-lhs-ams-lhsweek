@@ -321,7 +321,7 @@ window.addEventListener('online',()=>{renderSyncBar();checkAuthorization().then(
 window.addEventListener('offline',renderSyncBar);
 setInterval(()=>{if(getQueue().length&&navigator.onLine)flushQueue();},15000);
 async function checkAuthorization() {
-  if(state.demo)return;
+  if(state.demo||state.endingSession)return;
   const prev={authorized:state.authorized,operatorEmail:state.operatorEmail,operatorRole:state.operatorRole,operatorClass:state.operatorClass,operatorScope:state.operatorScope,operatorExpires:state.operatorExpires};
   let offlineFail=false;
   try {
@@ -330,6 +330,7 @@ async function checkAuthorization() {
     if(error&&isNetworkError(error))throw error;
     state.authorized=false;state.operatorEmail='';state.operatorRole='';state.operatorClass='';state.operatorScope='';state.operatorExpires='';updateStation();
     if(error||!user){
+      state.mayorSession=null;
       updateStation();
       if(camera.mode==='camera'){
         stopCamera();
@@ -737,7 +738,7 @@ const SELFIE_DAY_KEY='lsc_selfie_day',SELFIE_Q_KEY='lsc_selfie_queue';
 const phtDay=()=>new Date(Date.now()+8*3600e3).toISOString().slice(0,10);
 let selfieBusy=false;
 async function beginMayorSession(){
- if(state.demo||!state.authorized||state.operatorRole!=='class_mayor'||state.endingSession||!navigator.onLine)return;
+ if(state.demo||!state.authorized||state.operatorRole!=='class_mayor'||state.endingSession||state.mayorSession==='CLOSED'||!navigator.onLine)return;
  try{const {data,error}=await client.rpc('lsc_mayor_attendance_session',{p_action:'start'});if(error)throw error;state.mayorSession=data.status;updateStation();}
  catch(e){state.mayorSession=null;appendMessage('ERROR','Attendance session unavailable',[e.message||'Please contact an LSC Official.']);updateStation();}
 }
