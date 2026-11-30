@@ -20,6 +20,7 @@ const demoButton = $('#demoButton');
 const signOutButton = $('#stationSignOut');
 
 const state = {
+  maintenance: false,
   authorized: false,
   operatorEmail: '',
   operatorRole: '',
@@ -244,12 +245,14 @@ function updateStation() {
     stationLabel.textContent='LSC account sign-in required';
     stationDetail.textContent='An LSC Official, Class Mayor, or approved attendance volunteer must sign in on this browser before live entries can be recorded.';
   }
-  stationDot.classList.toggle('ok',state.demo||state.authorized);
-  recordButton.disabled=state.busy||(!state.demo&&!state.authorized);
+  if(state.maintenance&&!state.demo&&state.authorized){stationLabel.textContent='Maintenance Mode';stationDetail.textContent='Attendance recording is temporarily paused.';}
+  stationDot.classList.toggle('ok',state.demo||(state.authorized&&!state.maintenance));
+  recordButton.disabled=state.busy||(!state.demo&&(!state.authorized||state.maintenance));
+  studentInput.disabled=!state.demo&&state.maintenance;
   demoButton.textContent=state.demo?'Exit Demo Mode':'Try Demo Mode';
-  activationNotice.hidden=state.demo||state.authorized;
+  activationNotice.hidden=state.demo||(state.authorized&&!state.maintenance);
   if(signOutButton)signOutButton.hidden=state.demo||!state.authorized;
-  activationNotice.innerHTML='<strong>Attendance terminal is locked.</strong> Sign in as a <a href="./login.html">Class Mayor or LSC Official</a> using this browser. Only supervised stations can record real attendance.';
+  activationNotice.innerHTML=state.maintenance&&state.authorized&&!state.demo?'<strong>System maintenance in progress.</strong> Time IN and Time OUT are temporarily unavailable.':'<strong>Attendance terminal is locked.</strong> Sign in as a <a href="./login.html">Class Mayor or LSC Official</a> using this browser. Only supervised stations can record real attendance.';
 }
 
 // ===== Offline queue: scans made while the connection is down are kept on this device and synced later =====
@@ -292,7 +295,7 @@ function queueScan(id){
   return {status:'QUEUED',at};
 }
 async function flushQueue(){
-  if(syncing||state.demo||!state.authorized||!navigator.onLine)return;
+  if(syncing||state.demo||!state.authorized||state.maintenance||!navigator.onLine)return;
   let q=getQueue();if(!q.length)return;
   syncing=true;renderSyncBar();
   try{
@@ -301,6 +304,7 @@ async function flushQueue(){
       const {data,error}=await client.rpc('lsc_record_attendance_offline',{p_student_id:item.student_id,p_scanned_at:item.at,p_key:item.key});
       if(error){
         if(isNetworkError(error))break;
+        if(/attendance paused for maintenance/i.test(error.message||'')){state.maintenance=true;updateStation();break;}
         const failed=readJSON(FAILED_KEY,[]);failed.push({student_id:item.student_id,at:item.at,reason:error.message||'Rejected'});writeJSON(FAILED_KEY,failed);
       }
       else if(data?.status==='TOO_EARLY'||data?.status==='TOO_LATE'){const failed=readJSON(FAILED_KEY,[]);failed.push({student_id:item.student_id,at:item.at,reason:(data.action==='IN'?'Time IN ':'Time OUT ')+(data.status==='TOO_EARLY'?'not open yet':'already closed')});writeJSON(FAILED_KEY,failed);}
@@ -574,6 +578,7 @@ function simulate(studentId) {
 async function recordAttendance(event=null,scannedId=null) {
   if(event)event.preventDefault();
   if(state.busy)return false;
+  if(state.maintenance&&!state.demo){appendMessage('ERROR','Maintenance Mode',['Attendance recording is temporarily paused. No record was created.']);return false;}
   const id=String(scannedId??studentInput.value).trim();
   if(!/^[0-9]{7,12}$/.test(id)){
     appendMessage('ERROR','Invalid Student ID',['Please enter a numeric ID containing 7–12 digits.']);return false;
@@ -658,7 +663,8 @@ async function recordAttendance(event=null,scannedId=null) {
     studentInput.value='';
     return status;
   }catch(e){
-    appendMessage('ERROR','Unable to record attendance',[e.message||'Please contact the station operator.']);
+    if(/attendance paused for maintenance/i.test(e.message||'')){state.maintenance=true;appendMessage('ERROR','Maintenance Mode',['Attendance recording is temporarily paused. No record was created.']);}
+    else appendMessage('ERROR','Unable to record attendance',[e.message||'Please contact the station operator.']);
     if(e.code==='42501'&&!state.demo)await checkAuthorization();
     return false;
   }finally{
@@ -835,7 +841,7 @@ async function selfieGate(){
 let kioskInfoTimer=null;
 async function refreshKioskInfo(){
   if(state.demo||!navigator.onLine)return;
-  try{const {data,error}=await client.rpc('lsc_kiosk_info');if(!error&&data)window.lscKiosk?.setInfo(data);}catch(e){}
+  try{const {data,error}=await client.rpc('lsc_kiosk_info');if(!error&&data){state.maintenance=Boolean(data.maintenance_mode);updateStation();window.lscKiosk?.setInfo({...data,announcement:state.maintenance?'Maintenance Mode — attendance recording paused':data.announcement});}}catch(e){}
 }
 window.addEventListener('kiosk:enter',()=>{void preloadClassPhotos();void refreshKioskInfo();clearInterval(kioskInfoTimer);kioskInfoTimer=setInterval(()=>{if(document.body.classList.contains('kiosk'))void refreshKioskInfo();},300000);camera.mode='manual';selectAttendanceMethod('camera');updateClock();});
 window.addEventListener('kiosk:exit',()=>{selectAttendanceMethod('manual');});
@@ -844,6 +850,8 @@ updateClock();setInterval(updateClock,1000);
 // Expiring or revoked approval is always checked again by the database for every entry.
 setInterval(()=>{if(!document.hidden&&!state.demo&&!state.busy)checkAuthorization()},120000);
 try{if(readJSON(AUTH_KEY,null)?.role==='class_mayor'&&localStorage.getItem('lsc_selfie_req')==='1')selfieGate();}catch{}
-updateStation();checkAuthorization().then(()=>studentInput.focus());
+updateStation();checkAuthorization().then(()=>{void refreshKioskInfo();studentInput.focus();});
+setInterval(()=>{if(!document.hidden&&state.authorized&&!state.demo)void refreshKioskInfo();},15000);
+window.addEventListener('online',()=>void refreshKioskInfo());
 renderSyncBar();if(navigator.onLine)setTimeout(flushQueue,2500);
 if('serviceWorker' in navigator)window.addEventListener('load',()=>navigator.serviceWorker.register('./sw.js').catch(()=>{}));
