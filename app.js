@@ -575,6 +575,48 @@ async function generateAttendanceReport(){
 }
 
 
+
+function noPhotoGroups(){
+ const ps=state.photoStatus;if(!ps)return [];
+ const by=new Map();
+ state.students.filter(s=>s.active&&!ps.have.has(s.student_id)&&!ps.unknown.has(s.student_id)).forEach(s=>{const k=(s.grade_level||'—')+'|'+(s.section||'—');(by.get(k)||by.set(k,[]).get(k)).push(s);});
+ return [...by.entries()].sort((a,b)=>gnum(a[0])-gnum(b[0])||a[0].localeCompare(b[0])).map(([k,list])=>({grade:k.split('|')[0],section:k.split('|')[1],list:list.sort((x,y)=>x.full_name.toUpperCase().localeCompare(y.full_name.toUpperCase()))}));
+}
+function noPhotoCsv(){
+ const g=noPhotoGroups();if(!g.length)return toast('Everyone has a photo.');
+ const q=v=>'"'+String(v??'').replace(/"/g,'""')+'"';
+ const rows=[['Grade','Section','Student ID','Name','Name the photo file as']];
+ g.forEach(x=>x.list.forEach(s=>rows.push([x.grade,x.section,s.student_id,s.full_name,s.student_id+'.jpg'])));
+ const blob=new Blob(['﻿'+rows.map(r=>r.map(q).join(',')).join('\r\n')],{type:'text/csv;charset=utf-8'});
+ const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download='students-without-photo-'+state.recordDate+'.csv';document.body.appendChild(a);a.click();a.remove();
+}
+function noPhotoPdf(){
+ const g=noPhotoGroups();if(!g.length)return toast('Everyone has a photo.');
+ const w=window.open('about:blank','_blank');if(!w)return toast('Pop-up blocked. Allow pop-ups for this site, then try again.',true);
+ const PER=40,pages=[],total=g.reduce((n,x)=>n+x.list.length,0);
+ const today=new Intl.DateTimeFormat('en-PH',{timeZone:'Asia/Manila',dateStyle:'full'}).format(new Date());
+ const nm=x=>{const n=String(x.full_name||''),i=n.indexOf(',');return i<0?'<b>'+esc(n.toUpperCase())+'</b>':'<b>'+esc(n.slice(0,i).trim().toUpperCase())+'</b>, '+esc(n.slice(i+1).trim());};
+ g.forEach(x=>{
+  const n=Math.max(1,Math.ceil(x.list.length/PER));
+  for(let p=0;p<n;p++){
+   const part=x.list.slice(p*PER,(p+1)*PER);
+   pages.push('<section class="pg"><div class="hd"><div><div class="sch">BULACAN STATE UNIVERSITY · LABORATORY HIGH SCHOOL</div><div class="ttl">STUDENTS WITHOUT A PHOTO</div><div class="dt">'+esc(today)+'</div></div><div class="cl"><b>'+esc(x.grade)+' · '+esc(x.section)+'</b><span>'+x.list.length+' student'+(x.list.length===1?'':'s')+' need a photo</span></div></div>'+
+    '<div class="tip">Please send a clear, front-facing photo for each student below. Name each file with the student’s ID number, e.g. <b>2024001040.jpg</b> (JPG, PNG, HEIC and others all work).</div>'+
+    '<table><thead><tr><th class="c">#</th><th>Student</th><th>Student ID</th><th>File name to use</th><th class="c">Sent</th></tr></thead><tbody>'+
+    part.map((s,i)=>'<tr><td class="c">'+(p*PER+i+1)+'</td><td>'+nm(s)+'</td><td class="id">'+esc(s.student_id)+'</td><td class="id">'+esc(s.student_id)+'.jpg</td><td class="c"><span class="bx"></span></td></tr>').join('')+'</tbody></table>'+
+    '<div class="ft"><span>'+total+' student'+(total===1?'':'s')+' without a photo in all sections</span><span>'+(n>1?'page '+(p+1)+' of '+n:'')+'</span></div></section>');
+  }
+ });
+ const css='@page{size:8.5in 13in;margin:0}*{box-sizing:border-box}body{margin:0;background:#dfe5ef;font-family:Poppins,system-ui,sans-serif;color:#111;-webkit-print-color-adjust:exact;print-color-adjust:exact}'+
+  '.bar{position:sticky;top:0;z-index:9;display:flex;gap:12px;align-items:center;justify-content:center;padding:12px;background:#0d1b33;color:#fff;font-size:14px}.bar button{background:#e3a21a;border:0;border-radius:10px;padding:10px 20px;font:700 14px Poppins,sans-serif;cursor:pointer}'+
+  '.pg{position:relative;width:8.5in;height:13in;margin:16px auto;background:#fff;padding:14mm 13mm 16mm;page-break-after:always;break-after:page;overflow:hidden}@media print{body{background:#fff}.bar{display:none}.pg{margin:0}.pg:last-child{page-break-after:auto;break-after:auto}}'+
+  '.hd{display:flex;justify-content:space-between;align-items:flex-end;border-bottom:.8mm solid #1f3a6b;padding-bottom:3mm;margin-bottom:3mm}.sch{font-size:7.5pt;font-weight:600;letter-spacing:.6px;color:#1f3a6b}.ttl{font-size:16pt;font-weight:800;letter-spacing:1px}.dt{font-size:9pt;color:#444}.cl{text-align:right}.cl b{display:block;font-size:15pt;color:#1f3a6b}.cl span{font-size:8pt;color:#b3261e;font-weight:600}'+
+  '.tip{font-size:8.5pt;background:#fff7e6;border:.3mm solid #f0d28c;border-radius:2mm;padding:2mm 3mm;margin-bottom:3mm;color:#5b4300}'+
+  'table{width:100%;border-collapse:collapse;font-size:8.6pt}th{background:#1f3a6b;color:#fff;padding:1.6mm 2mm;text-align:left;font-size:8pt;letter-spacing:.5px}td{padding:0 2mm;height:6.4mm;border-bottom:.2mm solid #e3e8f1;white-space:nowrap}.c{text-align:center}.id{font-size:8pt;color:#44506b;font-variant-numeric:tabular-nums}.bx{display:inline-block;width:4mm;height:4mm;border:.35mm solid #1f3a6b;border-radius:.8mm;vertical-align:middle}'+
+  '.ft{position:absolute;left:13mm;right:13mm;bottom:7mm;display:flex;justify-content:space-between;font-size:7.5pt;color:#555;border-top:.3mm solid #c9d3e6;padding-top:2mm}';
+ w.document.open();w.document.write('<!doctype html><html><head><meta charset="utf-8"><title>Students without a photo</title><link href="https://fonts.googleapis.com/css2?family=Poppins:wght@400;600;700;800&display=swap" rel="stylesheet"><style>'+css+'</style></head><body><div class="bar"><span>'+total+' students · '+g.length+' section'+(g.length===1?'':'s')+' · '+pages.length+' page'+(pages.length===1?'':'s')+' · 8.5 × 13 in, margins None</span><button id="pb">Print / Save as PDF</button></div>'+pages.join('')+'<script>document.getElementById("pb").onclick=function(){window.print()}<\/script></body></html>');w.document.close();
+}
+
 async function fnToken(){const {data:{session}}=await sb.auth.getSession();return session?.access_token||null;}
 async function loadPhotoStatus(auto){
  if(state.demo||state.role!=='official'||state.photoChecking)return;
@@ -700,7 +742,7 @@ function studentsHTML(){
  const actv=state.students.filter(s=>s.active),nHave=ps?actv.filter(s=>photoOf(s)==='yes').length:0,nMiss=ps?actv.filter(s=>photoOf(s)==='no').length:0;
  return header('Student Directory','Review imported masterlists, verify each Student ID, and manage enrollment status.','<button class="btn" data-act="addStudent">+ Add Student</button>')+
  (pending?'<div class="notice warn" style="margin-bottom:16px"><strong>'+pending+' generated attendance IDs require verification.</strong> The imported numbers are not official university Student IDs. Imported students are inactive until an LSC Official verifies an ID and explicitly activates the record. Do not use unverified IDs for real attendance.</div>':'')+
- '<div class="card pad"><div class="toolbar"><label class="field search">Find a student<input type="search" id="studentSearch" placeholder="Search by name, ID or section" value="'+esc(state.query)+'"></label><label class="field">Photo<select id="photoFilter"><option value="all"'+(state.photoFilter==='all'?' selected':'')+'>All students</option><option value="missing"'+(state.photoFilter==='missing'?' selected':'')+'>No photo only</option><option value="has"'+(state.photoFilter==='has'?' selected':'')+'>With photo only</option></select></label><button type="button" class="btn btn-secondary" data-act="checkPhotos"'+(state.photoChecking?' disabled':'')+'>'+(state.photoChecking?'Checking…':'↻ Check photos')+'</button><span class="muted small">'+rows.length+' students'+(ps?' · <b style="color:#159c79">'+nHave+' with photo</b> · <b style="color:'+(nMiss?'#b3261e':'#159c79')+'">'+nMiss+' without</b>'+(ps.unknown.size?' · '+ps.unknown.size+' could not be checked':''):'')+'</span></div>'+
+ '<div class="card pad"><div class="toolbar"><label class="field search">Find a student<input type="search" id="studentSearch" placeholder="Search by name, ID or section" value="'+esc(state.query)+'"></label><label class="field">Photo<select id="photoFilter"><option value="all"'+(state.photoFilter==='all'?' selected':'')+'>All students</option><option value="missing"'+(state.photoFilter==='missing'?' selected':'')+'>No photo only</option><option value="has"'+(state.photoFilter==='has'?' selected':'')+'>With photo only</option></select></label><button type="button" class="btn btn-secondary" data-act="checkPhotos"'+(state.photoChecking?' disabled':'')+'>'+(state.photoChecking?'Checking…':'↻ Check photos')+'</button>'+(nMiss?'<button type="button" class="btn btn-secondary" data-act="noPhotoPdf">↓ No-photo list (PDF)</button><button type="button" class="btn btn-secondary" data-act="noPhotoCsv">↓ Excel (CSV)</button>':'')+'<span class="muted small">'+rows.length+' students'+(ps?' · <b style="color:#159c79">'+nHave+' with photo</b> · <b style="color:'+(nMiss?'#b3261e':'#159c79')+'">'+nMiss+' without</b>'+(ps.unknown.size?' · '+ps.unknown.size+' could not be checked':''):'')+'</span></div>'+
  '<div class="table-wrap"><table class="table"><thead><tr><th>Photo</th><th>Attendance ID</th><th>Full Name</th><th>Grade</th><th>Section</th><th>ID Source</th><th>Status</th><th>Action</th></tr></thead><tbody>'+
  rows.map(s=>{const p=photoOf(s);return '<tr><td>'+(p==='yes'?'<button class="linkbtn" data-act="previewPhoto" data-sid="'+esc(s.student_id)+'" data-name="'+esc(s.full_name)+'">✓ View</button>':p==='no'?'<span class="badge off">✗ No photo</span>':'<span class="muted small">—</span>')+'</td><td class="mono strong">'+esc(s.student_id)+'</td><td>'+esc(s.full_name)+'</td><td>'+esc(s.grade_level||'—')+'</td><td>'+esc(s.section||'—')+'</td>'+
  '<td><span class="badge '+(s.id_origin==='generated_pending_verification'?'out':'')+'">'+(s.id_origin==='generated_pending_verification'?'Temporary / Unverified':'Verified')+'</span></td>'+
@@ -1117,6 +1159,8 @@ document.addEventListener('click',async e=>{
  if(act==='clearYearPreview'){state.yearPreview=null;render();}
  if(act==='export')exportCsv();
  if(act==='addStudent')studentModal(null);
+ if(act==='noPhotoPdf'){noPhotoPdf();return;}
+ if(act==='noPhotoCsv'){noPhotoCsv();return;}
  if(act==='checkPhotos'){state.photoStatus=null;void loadPhotoStatus();return;}
  if(act==='previewPhoto'){void previewStudentPhoto(b.dataset.sid,b.dataset.name);return;}
  if(act==='editStudent')studentModal(state.students.find(s=>s.id===b.dataset.id));
