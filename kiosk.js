@@ -18,7 +18,7 @@
      '</div>'+
      '<div class="k-body">'+
        '<div class="k-cam" id="kCam"><div class="k-lock" id="kLock"><div>Scanner locked</div><div style="font:600 16px Poppins,sans-serif;opacity:.85">A Class Mayor, Official or approved volunteer must sign in on this device.</div><a href="./login.html">Open sign-in ↗</a></div></div>'+
-       '<div class="k-right"><div class="k-res idle" id="kRes"><div class="k-photowrap" id="kPW"><img class="k-photo" id="kPhoto" alt=""><div class="k-nophoto" id="kNP">NO PHOTO ON FILE<small>Check the ID carefully</small></div></div><div class="k-kind" id="kKind">READY</div><div class="k-name" id="kName">Hold your ID QR to the camera</div><div class="k-sub" id="kSub"></div><div class="k-time" id="kTime"></div><div class="k-note" id="kNote"></div></div><div class="k-hist" id="kHist" aria-label="Last scans"></div></div>'+
+       '<div class="k-right"><div class="k-res idle" id="kRes"><div class="k-photowrap" id="kPW"><img class="k-photo" id="kPhoto" alt=""><div class="k-nophoto" id="kNP">NO PHOTO ON FILE<small>Check the ID carefully</small></div></div><div class="k-kind" id="kKind">READY</div><div class="k-name" id="kName">Hold your ID QR to the camera</div><div class="k-sub" id="kSub"></div><div class="k-time" id="kTime"></div><div class="k-note" id="kNote"></div><div class="k-ann" id="kAnn"></div></div><div class="k-hist" id="kHist" aria-label="Last scans"></div></div>'+
      '</div>';
     document.body.append(k);
     const f=document.createElement('div');f.id='kFlash';f.setAttribute('aria-hidden','true');document.body.append(f);
@@ -85,6 +85,16 @@
       b.append(n,m);c.append(b);h.append(c);
     });
   }
+  let info={announcement:'',time_out_opens_at:''};
+  function setInfo(i){
+    info=Object.assign({announcement:'',time_out_opens_at:''},i||{});
+    const el=$('#kAnn');if(!el)return;
+    const lines=[];
+    if(info.announcement)lines.push('<div class="k-ann-main">'+String(info.announcement).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]))+'</div>');
+    const m=/^(\d{2}):(\d{2})$/.exec(info.time_out_opens_at||'');
+    if(m){const h=+m[1];lines.push('<div class="k-ann-sub">Time OUT opens at '+((h%12)||12)+':'+m[2]+' '+(h>=12?'PM':'AM')+'</div>');}
+    el.innerHTML=lines.join('');
+  }
   function idle(){
     lastId=null;
     const res=$('#kRes');if(!res)return;res.className='k-res idle';
@@ -133,7 +143,7 @@
     const panel=$('#cameraAttendancePanel');
     document.body.classList.add('kiosk');
     $('#kCam').prepend(panel);
-    idle();
+    idle();setInfo(info);
     window.dispatchEvent(new CustomEvent('kiosk:enter'));
     if(fromGesture)firstGesture();
     else document.addEventListener('pointerdown',firstGesture,{once:true});
@@ -161,7 +171,7 @@
     else if(e.key==='Escape'){}
   });
   document.addEventListener('visibilitychange',()=>{if(!document.hidden&&document.body.classList.contains('kiosk'))wakeLock();});
-  window.lscKiosk={enter,exit,signal,photo,cachedPhoto,tick,isOn:()=>document.body.classList.contains('kiosk')};
+  window.lscKiosk={setInfo,enter,exit,signal,photo,cachedPhoto,tick,isOn:()=>document.body.classList.contains('kiosk')};
   document.addEventListener('DOMContentLoaded',()=>{
     const b=$('#kioskButton');if(b)b.addEventListener('click',()=>enter(true));
     if(new URLSearchParams(location.search).get('kiosk')==='1')enter(false);

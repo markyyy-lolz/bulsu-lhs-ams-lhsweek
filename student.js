@@ -830,7 +830,12 @@ async function selfieGate(){
   q('#sgRetake').onclick=()=>{jpeg=null;img.hidden=true;vid.hidden=false;q('#sgTips').hidden=false;q('#sgSnap').hidden=false;q('#sgSkip').hidden=false;q('#sgRetake').hidden=true;q('#sgUse').hidden=true;q('#sgTitle').textContent='Confirm it\'s you';msg.textContent='Take a quick selfie before opening attendance.';};
   q('#sgUse').onclick=()=>{if(jpeg)finish(jpeg,null);};
 }
-window.addEventListener('kiosk:enter',()=>{void preloadClassPhotos();camera.mode='manual';selectAttendanceMethod('camera');updateClock();});
+let kioskInfoTimer=null;
+async function refreshKioskInfo(){
+  if(state.demo||!navigator.onLine)return;
+  try{const {data,error}=await client.rpc('lsc_kiosk_info');if(!error&&data)window.lscKiosk?.setInfo(data);}catch(e){}
+}
+window.addEventListener('kiosk:enter',()=>{void preloadClassPhotos();void refreshKioskInfo();clearInterval(kioskInfoTimer);kioskInfoTimer=setInterval(()=>{if(document.body.classList.contains('kiosk'))void refreshKioskInfo();},300000);camera.mode='manual';selectAttendanceMethod('camera');updateClock();});
 window.addEventListener('kiosk:exit',()=>{selectAttendanceMethod('manual');});
 window.addEventListener('kiosk:id',e=>{if(!state.busy)void recordAttendance(null,e.detail);});
 updateClock();setInterval(updateClock,1000);
