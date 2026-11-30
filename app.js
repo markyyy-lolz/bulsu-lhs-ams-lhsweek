@@ -55,6 +55,7 @@ async function verifySession(){
     return;
   }
   state.user=session.user;state.role=role.role;state.classId=role.class_id; await loadData();render();
+ if(state.page==='students'||state.page==='classes')void loadPhotoStatus(true);
 }
 async function refreshLogs(){
  if(state.demo||!state.user)return false;
@@ -704,15 +705,62 @@ async function loadPhotoStatus(auto){
  }catch(e){toast('Could not check photos: '+(e.message||e),true);}
  state.photoChecking=false;render();
 }
-async function previewStudentPhoto(sid,name){
- const tk=await fnToken();if(!tk)return toast('Sign in again.',true);
- toast('Loading photo…');
+// Directory thumbnails use the same authenticated endpoint as the former preview.
+const sdPhotoCache=new Map(),sdPhotoPending=new Map();
+let sdPhotoScope=null,sdPhotoGeneration=0,sdPhotoInFlight=0;
+function clearDirectoryPhotos(){
+ sdPhotoGeneration++;
+ for(const url of sdPhotoCache.values())if(url)URL.revokeObjectURL(url);
+ sdPhotoCache.clear();sdPhotoPending.clear();
+}
+function syncDirectoryPhotos(){
+ const owner=!state.demo&&state.role==='official'?state.user?.id||null:null;
+ if(owner!==sdPhotoScope){clearDirectoryPhotos();sdPhotoScope=owner;}
+ if(!owner||state.page!=='students')return;
+ const nodes=[...root.querySelectorAll('[data-sd-photo]')];
+ const visible=new Set(nodes.map(el=>el.dataset.sdPhoto));
+ for(const el of nodes){
+  const url=sdPhotoCache.get(el.dataset.sdPhoto);
+  if(url&&!el.querySelector('img')){
+   const img=document.createElement('img');
+   img.alt='';img.decoding='async';
+   img.onerror=()=>img.remove();
+   img.src=url;el.appendChild(img);
+  }
+ }
+ // Keep a small session-only cache; never evict an image on the current page.
+ for(const [sid,url] of sdPhotoCache){
+  if(sdPhotoCache.size<=120)break;
+  if(!visible.has(sid)){if(url)URL.revokeObjectURL(url);sdPhotoCache.delete(sid);}
+ }
+ if(state.photoChecking)return;
+ for(const sid of visible){
+  if(sdPhotoInFlight>=4)break;
+  if(sdPhotoCache.has(sid)||sdPhotoPending.has(sid))continue;
+  const request={generation:sdPhotoGeneration,owner};
+  sdPhotoPending.set(sid,request);sdPhotoInFlight++;
+  void loadDirectoryPhoto(sid,request);
+ }
+}
+async function loadDirectoryPhoto(sid,request){
+ let url=null;
  try{
-  const r=await fetch(SB_URL+'/functions/v1/lsc-student-photo',{method:'POST',headers:{apikey:SB_KEY,Authorization:'Bearer '+tk,'Content-Type':'application/json'},body:JSON.stringify({student_id:sid})});
-  if(!r.ok)throw new Error('No photo found');
-  const url=URL.createObjectURL(await r.blob());
-  showPanel('Student photo','<div style="text-align:center"><img src="'+url+'" alt="" style="max-width:100%;max-height:60vh;border-radius:16px"><p style="margin:10px 0 0"><b>'+esc(name)+'</b><br><span class="muted small">'+esc(sid)+'</span></p></div>');
- }catch(e){toast(e.message||'Could not load the photo.',true);}
+  const {data:{session}}=await sb.auth.getSession();
+  if(!session||session.user.id!==request.owner||request.generation!==sdPhotoGeneration)return;
+  const r=await fetch(SB_URL+'/functions/v1/lsc-student-photo',{method:'POST',headers:{apikey:SB_KEY,Authorization:'Bearer '+session.access_token,'Content-Type':'application/json'},body:JSON.stringify({student_id:sid})});
+  if(r.ok){
+   const blob=await r.blob();
+   if(blob.size&&blob.type.startsWith('image/'))url=URL.createObjectURL(blob);
+  }
+ }catch{/* Keep initials if the photo cannot be loaded. */}
+ finally{
+  sdPhotoInFlight--;
+  if(sdPhotoPending.get(sid)===request)sdPhotoPending.delete(sid);
+  if(request.generation===sdPhotoGeneration&&request.owner===sdPhotoScope){
+   sdPhotoCache.set(sid,url);
+  }else if(url)URL.revokeObjectURL(url);
+  syncDirectoryPhotos();
+ }
 }
 
 function showPanel(title,html){
@@ -843,9 +891,9 @@ function studentsHTML(){
  (filtered?'<button type="button" class="linkbtn" data-act="sdClear">Clear filters</button>':'')+'</div>'+
  '<div class="table-wrap sd-wrap"><table class="table sd-table"><thead><tr><th>Student</th><th>Grade &amp; section</th><th>Photo</th><th>Status</th><th></th></tr></thead><tbody>'+
  slice.map(s=>{const p=photoOf(s),unv=s.id_origin==='generated_pending_verification';
-  return '<tr class="'+(s.active?'':'sd-off')+'"><td><div class="sd-who"><span class="sd-av">'+esc(ini(s.full_name))+'</span><div><div class="sd-name">'+esc(s.full_name)+'</div><div class="sd-id mono">'+esc(s.student_id)+(unv?' <span class="badge out">Unverified ID</span>':'')+'</div></div></div></td>'+
+  return '<tr class="'+(s.active?'':'sd-off')+'"><td><div class="sd-who"><span class="sd-av" aria-hidden="true"'+(!state.demo&&p!=='no'?' data-sd-photo="'+esc(s.student_id)+'"':'')+'>'+esc(ini(s.full_name))+'</span><div><div class="sd-name">'+esc(s.full_name)+'</div><div class="sd-id mono">'+esc(s.student_id)+(unv?' <span class="badge out">Unverified ID</span>':'')+'</div></div></div></td>'+
   '<td>'+esc(s.grade_level||'—')+'<div class="muted small">'+esc(s.section||'—')+'</div></td>'+
-  '<td>'+(p==='yes'?'<button class="linkbtn" data-act="previewPhoto" data-sid="'+esc(s.student_id)+'" data-name="'+esc(s.full_name)+'">✓ View</button>':p==='no'?'<span class="badge off">✗ No photo</span>':'<span class="muted small">—</span>')+'</td>'+
+  '<td>'+(p==='yes'?'<span class="badge">✓ Available</span>':p==='no'?'<span class="badge off">✗ No photo</span>':'<span class="muted small">—</span>')+'</td>'+
   '<td><span class="badge '+(s.active?'':'off')+'">'+(s.active?'Active':'Inactive')+'</span></td>'+
   '<td class="sd-end"><button class="linkbtn" data-act="editStudent" data-id="'+esc(s.id)+'">Edit</button></td></tr>';}).join('')+'</tbody></table></div>'+
  (rows.length?'':'<div class="empty">No matching students.</div>')+pager+'</div>';
@@ -1003,11 +1051,12 @@ function labelTables(){
 }
 function render(){
  document.body.classList.toggle('lsc-menu-open',Boolean(state.user&&state.mobileNav));
- if(!state.user){state.mobileNav=false;lastAnimatedPage=null;root.innerHTML=loginHTML();return;}
+ if(!state.user){state.mobileNav=false;lastAnimatedPage=null;root.innerHTML=loginHTML();syncDirectoryPhotos();return;}
  if((['students','classes','officials','live','settings'].includes(state.page)&&state.role!=='official')||state.page==='kiosk')state.page='overview';
  const newPage=lastAnimatedPage!==state.page;
  root.innerHTML=appHTML();
  labelTables();
+ syncDirectoryPhotos();
  if(newPage){
    root.querySelector('.content')?.classList.add('page-enter');
    lastAnimatedPage=state.page;
@@ -1016,7 +1065,7 @@ function render(){
 }
 async function logOut(){
  if(!state.demo)await sb.auth.signOut();
- Object.assign(state,{demo:false,user:null,role:null,students:[],logs:[],lastResult:null,query:'',page:'overview',mobileNav:false,classId:null,classes:[],assignments:[],loginMode:'email',otpSent:false,otpEmail:'',showPasswordSetup:false});
+ Object.assign(state,{demo:false,user:null,role:null,students:[],logs:[],photoStatus:null,photoChecking:false,lastResult:null,query:'',page:'overview',mobileNav:false,classId:null,classes:[],assignments:[],loginMode:'email',otpSent:false,otpEmail:'',showPasswordSetup:false});
  render();
 }
 async function scan(){
@@ -1295,13 +1344,12 @@ document.addEventListener('click',async e=>{
  if(act==='addStudent')studentModal(null);
  if(act==='noPhotoPdf'){noPhotoPdf();return;}
  if(act==='noPhotoCsv'){noPhotoCsv();return;}
- if(act==='checkPhotos'){state.photoStatus=null;void loadPhotoStatus();return;}
+ if(act==='checkPhotos'){clearDirectoryPhotos();state.photoStatus=null;void loadPhotoStatus();return;}
  if(act==='viewClass'){state.sdGrade=b.dataset.grade;state.sdSection=b.dataset.section;state.sdStatus='';state.photoFilter='all';state.query='';state.sdPage=1;location.hash='students';return;}
  if(act==='recDay'){const d=Number(b.dataset.d);let v=todayPH();if(d){const t=new Date((state.recordDate||todayPH())+'T00:00:00Z');t.setUTCDate(t.getUTCDate()+d);v=t.toISOString().slice(0,10);if(v>todayPH())v=todayPH();}state.recordDate=v;await loadData();render();return;}
  if(act==='idcMode'){const one=b.dataset.m==='one';document.getElementById('idcGroupPanel').hidden=one;document.getElementById('idcOnePanel').hidden=!one;document.querySelectorAll('.idc-seg button').forEach(x=>x.classList.toggle('on',x===b));if(!one){const o=document.getElementById('idcOne');if(o)o.value='';}idcUpdate();if(one)document.getElementById('idcOne')?.focus();return;}
  if(act==='sdPage'){state.sdPage=Number(b.dataset.p)||1;render();document.querySelector('.sd-card')?.scrollIntoView({block:'start'});return;}
  if(act==='sdClear'){state.query='';state.sdGrade='';state.sdSection='';state.sdStatus='';state.photoFilter='all';state.sdPage=1;render();return;}
- if(act==='previewPhoto'){void previewStudentPhoto(b.dataset.sid,b.dataset.name);return;}
  if(act==='editStudent')studentModal(state.students.find(s=>s.id===b.dataset.id));
  if(act==='revokeRole')await revokeRole(b.dataset.id);
  if(act==='closeModal')document.querySelector('.modal-backdrop')?.remove();
