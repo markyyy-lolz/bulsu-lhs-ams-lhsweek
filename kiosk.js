@@ -85,14 +85,16 @@
       b.append(n,m);c.append(b);h.append(c);
     });
   }
-  let info={announcement:'',time_out_opens_at:''};
+  let info={announcement:'',time_out_opens_at:'',time_in_opens_at:'',time_in_closes_at:'',time_out_closes_at:''};
   function setInfo(i){
-    info=Object.assign({announcement:'',time_out_opens_at:''},i||{});
+    info=Object.assign({announcement:'',time_out_opens_at:'',time_in_opens_at:'',time_in_closes_at:'',time_out_closes_at:''},i||{});
     const el=$('#kAnn');if(!el)return;
     const lines=[];
     if(info.announcement)lines.push('<div class="k-ann-main">'+String(info.announcement).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]))+'</div>');
-    const m=/^(\d{2}):(\d{2})$/.exec(info.time_out_opens_at||'');
-    if(m){const h=+m[1];lines.push('<div class="k-ann-sub">Time OUT opens at '+((h%12)||12)+':'+m[2]+' '+(h>=12?'PM':'AM')+'</div>');}
+    const f=v=>{const m=/^(\d{2}):(\d{2})/.exec(v||'');if(!m)return '';const h=+m[1];return ((h%12)||12)+':'+m[2]+' '+(h>=12?'PM':'AM');};
+    const win=(label,o,c)=>{o=f(o);c=f(c);return o&&c?label+' '+o+' – '+c:o?label+' opens at '+o:c?label+' until '+c:'';};
+    [win('Time IN',info.time_in_opens_at,info.time_in_closes_at),win('Time OUT',info.time_out_opens_at,info.time_out_closes_at)]
+      .filter(Boolean).forEach(t=>lines.push('<div class="k-ann-sub">'+t+'</div>'));
     el.innerHTML=lines.join('');
   }
   function idle(){
