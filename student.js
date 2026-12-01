@@ -219,11 +219,9 @@ $('#manualMethodButton').addEventListener('click',()=>selectAttendanceMethod('ma
 $('#cameraMethodButton').addEventListener('click',()=>selectAttendanceMethod('camera'));
 cameraRetry.addEventListener('click',()=>{if(camera.mode==='camera')void startCamera();});
 
-function formatTime(value) {
-  return new Date(value).toLocaleTimeString('en-PH', {
-    timeZone:'Asia/Manila', hour:'2-digit', minute:'2-digit', second:'2-digit'
-  });
-}
+const clockFormatter=new Intl.DateTimeFormat('en-PH',{timeZone:'Asia/Manila',hour:'2-digit',minute:'2-digit',second:'2-digit'});
+const dateFormatter=new Intl.DateTimeFormat('en-PH',{timeZone:'Asia/Manila',weekday:'short',month:'short',day:'numeric',year:'numeric'});
+function formatTime(value) {return clockFormatter.format(new Date(value));}
 function phDay(value=new Date()) {
   const parts = new Intl.DateTimeFormat('en-GB',{
     timeZone:'Asia/Manila',year:'numeric',month:'2-digit',day:'2-digit'
@@ -234,8 +232,9 @@ function phDay(value=new Date()) {
 function updateClock() {
   const date=new Date();
   $('#clockTime').textContent=formatTime(date);
-  $('#clockDate').textContent=date.toLocaleDateString('en-PH',{timeZone:'Asia/Manila',weekday:'short',month:'short',day:'numeric',year:'numeric'})+' · PHT';
-  window.lscKiosk?.tick({ready:state.demo||state.authorized,demo:state.demo,label:state.operatorRole==='class_mayor'?'Class Mayor':state.operatorRole==='attendance_volunteer'?'Volunteer':state.operatorRole==='official'?'LSC Official':'Station ready',offline:!navigator.onLine,queued:getQueue().length});
+  const dateLabel=dateFormatter.format(date)+' · PHT';
+  if($('#clockDate').textContent!==dateLabel)$('#clockDate').textContent=dateLabel;
+  if(window.lscKiosk?.isOn())window.lscKiosk.tick({ready:state.demo||state.authorized,demo:state.demo,label:state.operatorRole==='class_mayor'?'Class Mayor':state.operatorRole==='attendance_volunteer'?'Volunteer':state.operatorRole==='official'?'LSC Official':'Station ready',offline:!navigator.onLine,queued:getQueue().length});
 }
 function formatAttendanceTime(value){
   const m=/^(\d{2}):(\d{2})$/.exec(String(value||''));
@@ -335,7 +334,13 @@ async function flushQueue(){
 window.addEventListener('online',()=>{renderSyncBar();checkAuthorization().then(flushQueue);});
 window.addEventListener('offline',renderSyncBar);
 setInterval(()=>{if(getQueue().length&&navigator.onLine)flushQueue();},15000);
-async function checkAuthorization() {
+let authorizationTask=null;
+function checkAuthorization(){
+  if(authorizationTask)return authorizationTask;
+  authorizationTask=checkAuthorizationOnce().finally(()=>{authorizationTask=null;});
+  return authorizationTask;
+}
+async function checkAuthorizationOnce() {
   if(state.demo||state.endingSession)return;
   const prev={authorized:state.authorized,operatorEmail:state.operatorEmail,operatorRole:state.operatorRole,operatorClass:state.operatorClass,operatorScope:state.operatorScope,operatorExpires:state.operatorExpires};
   let offlineFail=false;
@@ -345,6 +350,7 @@ async function checkAuthorization() {
     if(error&&isNetworkError(error))throw error;
     state.authorized=false;state.operatorEmail='';state.operatorRole='';state.operatorClass='';state.operatorScope='';state.operatorExpires='';updateStation();
     if(error||!user){
+      photoBlobs.clear();window.lscKiosk?.clearPhotos?.();
       state.mayorSession=null;
       updateStation();
       if(camera.mode==='camera'){
@@ -460,7 +466,7 @@ function releaseArrivalPhotoUrl() {
 const photoBlobs=new Map(); // id -> {p:Promise<Blob|null>, t:ms}; lets the photo download run while the attendance RPC is still saving
 function fetchPhotoBlob(id){
   const hit=photoBlobs.get(id);
-  if(hit&&Date.now()-hit.t<1800000)return hit.p;
+  if(hit&&Date.now()-hit.t<1800000){photoBlobs.delete(id);photoBlobs.set(id,hit);return hit.p;}
   const p=(async()=>{
     try{
       const {data:{session},error:sessionError}=await client.auth.getSession();
@@ -477,28 +483,11 @@ function fetchPhotoBlob(id){
     }catch(error){console.warn('Student photo unavailable; showing placeholder.');return null;}
   })();
   photoBlobs.set(id,{p,t:Date.now()});
-  p.then(b=>{if(!b)photoBlobs.delete(id);});
-  while(photoBlobs.size>120){photoBlobs.delete(photoBlobs.keys().next().value);}
+  p.then(b=>{const entry=photoBlobs.get(id);if(entry?.p===p&&!b){entry.t=Date.now()-1740000;}});
+  while(photoBlobs.size>32){photoBlobs.delete(photoBlobs.keys().next().value);}
   return p;
 }
 
-// Kiosk warm-up: ask the server for this class's student ids (it also warms its Drive lookups), then download their photos in the background.
-let preloadedAt=0;
-async function preloadClassPhotos(){
-  if(state.demo||Date.now()-preloadedAt<600000||!navigator.onLine)return;
-  preloadedAt=Date.now();
-  try{
-    const {data:{session}}=await client.auth.getSession();
-    if(!session?.access_token)return;
-    const r=await fetch(SUPABASE_URL+'/functions/v1/lsc-student-photo',{method:'POST',
-      headers:{apikey:SUPABASE_PUBLISHABLE_KEY,Authorization:'Bearer '+session.access_token,'Content-Type':'application/json'},
-      body:JSON.stringify({action:'roster'}),cache:'no-store'});
-    if(!r.ok)return;
-    const ids=((await r.json()).ids||[]).filter(i=>/^[0-9]{7,12}$/.test(i));
-    let n=0;
-    await Promise.all(Array.from({length:3},async()=>{while(n<ids.length){const id=ids[n++];await fetchPhotoBlob(id);}}));
-  }catch(e){preloadedAt=0;}
-}
 async function loadStudentPhotoUrl(studentId) {
   const id=String(studentId||'').trim();
   if(!/^[0-9]{7,12}$/.test(id)||state.demo)return null;
@@ -617,7 +606,6 @@ async function recordAttendance(event=null,scannedId=null) {
       let queued=null;
       if(!navigator.onLine)queued=queueScan(id);
       else{
-        void loadStudentPhotoUrl(id).then(u=>{if(u)URL.revokeObjectURL(u)});
         const {data,error}=await client.rpc('lsc_record_attendance',{p_student_id:id});
         if(error&&isNetworkError(error))queued=queueScan(id);
         else if(error)throw error;
@@ -734,6 +722,7 @@ if(signOutButton)signOutButton.addEventListener('click',async()=>{
   releaseArrivalPhotoUrl();
   const {error}=await client.auth.signOut();
   if(error){state.endingSession=false;updateStation();appendMessage('ERROR','Sign-out unavailable',[error.message]);return}
+  photoBlobs.clear();window.lscKiosk?.clearPhotos?.();
   state.mayorSession=null;state.endingSession=false;try{sessionStorage.removeItem(SELFIE_DAY_KEY);localStorage.removeItem(AUTH_KEY)}catch{}
   confirmation.replaceChildren();
   studentInput.value='';
@@ -872,15 +861,20 @@ async function selfieGate(){
   q('#sgRetake').onclick=()=>{jpeg=null;img.hidden=true;vid.hidden=false;q('#sgTips').hidden=false;q('#sgSnap').hidden=false;q('#sgSkip').hidden=false;q('#sgRetake').hidden=true;q('#sgUse').hidden=true;q('#sgTitle').textContent='Confirm it\'s you';msg.textContent='Take a quick selfie before opening attendance.';};
   q('#sgUse').onclick=()=>{if(jpeg)finish(jpeg,null);};
 }
-let kioskInfoTimer=null;
-async function refreshKioskInfo(){
-  if(state.demo||!navigator.onLine)return;
+let kioskInfoTask=null;
+function refreshKioskInfo(){
+  if(kioskInfoTask)return kioskInfoTask;
+  kioskInfoTask=refreshKioskInfoOnce().finally(()=>{kioskInfoTask=null;});
+  return kioskInfoTask;
+}
+async function refreshKioskInfoOnce(){
+  if(state.demo||!state.authorized||!navigator.onLine)return;
   try{const {data,error}=await client.rpc('lsc_kiosk_info');if(!error&&data){state.maintenance=Boolean(data.maintenance_mode);state.timeOutOpensAt=data.time_out_opens_at||null;state.timeOutClosesAt=data.time_out_closes_at||null;updateStation();window.lscKiosk?.setInfo({...data,announcement:state.maintenance?'Maintenance Mode — attendance recording paused':data.announcement});}}catch(e){}
 }
-window.addEventListener('kiosk:enter',()=>{void preloadClassPhotos();void refreshKioskInfo();clearInterval(kioskInfoTimer);kioskInfoTimer=setInterval(()=>{if(document.body.classList.contains('kiosk'))void refreshKioskInfo();},300000);camera.mode='manual';selectAttendanceMethod('camera');updateClock();});
+window.addEventListener('kiosk:enter',()=>{void refreshKioskInfo();camera.mode='manual';selectAttendanceMethod('camera');updateClock();});
 window.addEventListener('kiosk:exit',()=>{selectAttendanceMethod('manual');});
 window.addEventListener('kiosk:id',e=>{if(!state.busy)void recordAttendance(null,e.detail);});
-updateClock();setInterval(updateClock,1000);
+updateClock();setInterval(()=>{if(!document.hidden)updateClock();},1000);
 // Expiring or revoked approval is always checked again by the database for every entry.
 setInterval(()=>{if(!document.hidden&&!state.demo&&!state.busy)checkAuthorization()},120000);
 updateStation();checkAuthorization().then(()=>{void refreshKioskInfo();studentInput.focus();});

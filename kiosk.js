@@ -105,13 +105,21 @@
     const p=$('#kPhoto');p.classList.remove('on');p.removeAttribute('src');
     $('#kPW').style.display='block';$('#kNP').style.display='flex';$('#kNP').innerHTML='WAITING FOR ID<small>Student photo shows here</small>';
   }
+  let photoGeneration=0;
+  function clearPhotos(){
+    photoGeneration++;for(const url of cache.values())URL.revokeObjectURL(url);cache.clear();hist.length=0;clearTimeout(resetT);if(built){idle();paintHist();}
+  }
   async function photo(url,id,own){
-    if(!url||!id||!document.body.classList.contains('kiosk'))return;
+    if(!url)return;
+    if(!id||!document.body.classList.contains('kiosk')){if(own)URL.revokeObjectURL(url);return;}
+    const generation=photoGeneration;
     let copy=cache.get(id);
     if(!copy){
       try{const b=await (await fetch(url)).blob();copy=URL.createObjectURL(b);}catch(e){copy=null}
       if(own){try{URL.revokeObjectURL(url)}catch(e){}}
       if(!copy)return;
+      if(generation!==photoGeneration){URL.revokeObjectURL(copy);return;}
+      if(cache.has(id)){URL.revokeObjectURL(copy);copy=cache.get(id);}
       cache.set(id,copy);
       while(cache.size>40){const k=cache.keys().next().value;try{URL.revokeObjectURL(cache.get(k))}catch(e){}cache.delete(k);}
     }else if(own){try{URL.revokeObjectURL(url)}catch(e){}}
@@ -173,7 +181,7 @@
     else if(e.key==='Escape'){}
   });
   document.addEventListener('visibilitychange',()=>{if(!document.hidden&&document.body.classList.contains('kiosk'))wakeLock();});
-  window.lscKiosk={setInfo,enter,exit,signal,photo,cachedPhoto,tick,isOn:()=>document.body.classList.contains('kiosk')};
+  window.lscKiosk={setInfo,enter,exit,signal,photo,cachedPhoto,clearPhotos,tick,isOn:()=>document.body.classList.contains('kiosk')};
   document.addEventListener('DOMContentLoaded',()=>{
     const b=$('#kioskButton');if(b)b.addEventListener('click',()=>enter(true));
     if(new URLSearchParams(location.search).get('kiosk')==='1')enter(false);
