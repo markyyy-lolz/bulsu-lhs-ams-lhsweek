@@ -57,13 +57,25 @@ async function verifySession(){
   state.user=session.user;state.role=role.role;state.classId=role.class_id; await loadData();render();
  if(state.page==='students'||state.page==='classes')void loadPhotoStatus(true);
 }
+async function fetchDailyLogs(date,year){
+ const rows=[],seen=new Set();
+ for(let from=0;;from+=500){
+  const r=await sb.from('lsc_attendance_events').select('id,student_id,class_id,school_year_id,student_number_snapshot,student_name_snapshot,grade_level_snapshot,section_snapshot,event_type,event_date,recorded_at,recorded_by,recorded_by_email,recorded_by_role,lsc_students(student_id,full_name,grade_level,section)').eq('event_date',date).eq('school_year_id',year).order('recorded_at',{ascending:false}).order('id',{ascending:false}).range(from,from+499);
+  if(r.error)return {data:null,error:r.error};
+  const page=r.data||[];
+  for(const row of page)if(!seen.has(row.id)){seen.add(row.id);rows.push(row);}
+  if(page.length<500)return {data:rows,error:null};
+ }
+}
 async function refreshLogs(){
  if(state.demo||!state.user)return false;
  const noYear='00000000-0000-0000-0000-000000000000';
- const r=await sb.from('lsc_attendance_events').select('id,student_id,class_id,school_year_id,student_number_snapshot,student_name_snapshot,grade_level_snapshot,section_snapshot,event_type,event_date,recorded_at,recorded_by,recorded_by_email,recorded_by_role,lsc_students(student_id,full_name,grade_level,section)').eq('event_date',state.recordDate).eq('school_year_id',state.recordSchoolYearId||state.activeSchoolYearId||noYear).order('recorded_at',{ascending:false}).limit(1000);
+ const date=state.recordDate,year=state.recordSchoolYearId||state.activeSchoolYearId||noYear,user=state.user?.id;
+ const r=await fetchDailyLogs(date,year);
+ if(date!==state.recordDate||year!==(state.recordSchoolYearId||state.activeSchoolYearId||noYear)||user!==state.user?.id)return false;
  if(r.error)return false;
  const next=r.data||[];
- const sig=a=>a.length+':'+(a[0]?.id||'')+':'+(a[a.length-1]?.id||'');
+ const sig=a=>JSON.stringify(a);
  if(sig(next)===sig(state.logs||[]))return false;
  state.logs=next;return true;
 }
@@ -84,7 +96,7 @@ async function loadData(){
  if(state.role==='official')studentQuery.eq('school_year_id',state.activeSchoolYearId||noYear);
  else if(state.classId)studentQuery.eq('class_id',state.classId);
  else studentQuery.eq('id',noYear);
- const logQuery=sb.from('lsc_attendance_events').select('id,student_id,class_id,school_year_id,student_number_snapshot,student_name_snapshot,grade_level_snapshot,section_snapshot,event_type,event_date,recorded_at,recorded_by,recorded_by_email,recorded_by_role,lsc_students(student_id,full_name,grade_level,section)').eq('event_date',state.recordDate).eq('school_year_id',state.recordSchoolYearId||state.activeSchoolYearId||noYear).order('recorded_at',{ascending:false}).limit(1000);
+ const logQuery=fetchDailyLogs(state.recordDate,state.recordSchoolYearId||state.activeSchoolYearId||noYear);
  const classQuery=sb.from('lsc_classes').select('id,grade_level,section,school_year_id').order('grade_level').order('section');
  if(state.role==='official')classQuery.eq('school_year_id',state.activeSchoolYearId||noYear);
  else if(state.classId)classQuery.eq('id',state.classId);
@@ -218,7 +230,7 @@ function recordsHTML(){
  '<label class="field">Section<select data-recf="recSection">'+opt('','All sections',secF)+secs.map(x=>opt(x,x,secF)).join('')+'</select></label>'+
  '<div class="rc-export"><button type="button" data-act="export" class="btn btn-secondary">↓ Export CSV</button></div></div>'+
  '<div class="rc-report"><div class="rc-filters rc-sub"><label class="field">Section report (PDF) <small class="muted">uses the school date above</small><select id="arScope">'+classListScopeOptions(state.students.filter(x=>x.active))+'</select></label><div class="rc-export"><button type="button" class="btn btn-secondary" data-act="arGenerate">↓ Attendance per section (PDF)</button></div></div></div>'+
- '<div class="section-title" style="margin-top:18px"><h3>Attendance log</h3><span class="muted small">'+rows.length+' shown · up to 1,000 records per date</span></div>'+table+'</div>';
+ '<div class="section-title" style="margin-top:18px"><h3>Attendance log</h3><span class="muted small">'+rows.length+' shown · all matching daily records</span></div>'+table+'</div>';
 }
 function masterlistHTML(){
  if(state.role!=='class_mayor')return '<div class="notice">This page is for Class Mayors. LSC Officials can use the Student Directory.</div>';
