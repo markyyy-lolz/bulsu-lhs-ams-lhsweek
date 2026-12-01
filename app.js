@@ -57,13 +57,25 @@ async function verifySession(){
   state.user=session.user;state.role=role.role;state.classId=role.class_id; await loadData();render();
  if(state.page==='students'||state.page==='classes')void loadPhotoStatus(true);
 }
+async function fetchDailyLogs(date,year){
+ const rows=[],seen=new Set();
+ for(let from=0;;from+=500){
+  const r=await sb.from('lsc_attendance_events').select('id,student_id,class_id,school_year_id,student_number_snapshot,student_name_snapshot,grade_level_snapshot,section_snapshot,event_type,event_date,recorded_at,recorded_by,recorded_by_email,recorded_by_role,lsc_students(student_id,full_name,grade_level,section)').eq('event_date',date).eq('school_year_id',year).order('recorded_at',{ascending:false}).order('id',{ascending:false}).range(from,from+499);
+  if(r.error)return {data:null,error:r.error};
+  const page=r.data||[];
+  for(const row of page)if(!seen.has(row.id)){seen.add(row.id);rows.push(row);}
+  if(page.length<500)return {data:rows,error:null};
+ }
+}
 async function refreshLogs(){
  if(state.demo||!state.user)return false;
  const noYear='00000000-0000-0000-0000-000000000000';
- const r=await sb.from('lsc_attendance_events').select('id,student_id,class_id,school_year_id,student_number_snapshot,student_name_snapshot,grade_level_snapshot,section_snapshot,event_type,event_date,recorded_at,recorded_by,recorded_by_email,recorded_by_role,lsc_students(student_id,full_name,grade_level,section)').eq('event_date',state.recordDate).eq('school_year_id',state.recordSchoolYearId||state.activeSchoolYearId||noYear).order('recorded_at',{ascending:false}).limit(1000);
+ const date=state.recordDate,year=state.recordSchoolYearId||state.activeSchoolYearId||noYear,user=state.user?.id;
+ const r=await fetchDailyLogs(date,year);
+ if(date!==state.recordDate||year!==(state.recordSchoolYearId||state.activeSchoolYearId||noYear)||user!==state.user?.id)return false;
  if(r.error)return false;
  const next=r.data||[];
- const sig=a=>a.length+':'+(a[0]?.id||'')+':'+(a[a.length-1]?.id||'');
+ const sig=a=>JSON.stringify(a);
  if(sig(next)===sig(state.logs||[]))return false;
  state.logs=next;return true;
 }
@@ -80,11 +92,11 @@ async function loadData(){
   state.activeSchoolYearId=years.data?.active_year_id||state.activeSchoolYearId;
  }
  const noYear='00000000-0000-0000-0000-000000000000';
- const studentQuery=sb.from('lsc_students').select('id,student_id,full_name,grade_level,section,class_id,school_year_id,active,id_origin,created_at,sex').order('full_name',{ascending:true}).limit(2000);
+ const studentQuery=sb.from('lsc_students').select('id,student_id,full_name,grade_level,section,class_id,school_year_id,active,id_origin,created_at,sex,archived_at').order('full_name',{ascending:true}).limit(2000);
  if(state.role==='official')studentQuery.eq('school_year_id',state.activeSchoolYearId||noYear);
- else if(state.classId)studentQuery.eq('class_id',state.classId);
+ else if(state.classId)studentQuery.eq('class_id',state.classId).is('archived_at',null);
  else studentQuery.eq('id',noYear);
- const logQuery=sb.from('lsc_attendance_events').select('id,student_id,class_id,school_year_id,student_number_snapshot,student_name_snapshot,grade_level_snapshot,section_snapshot,event_type,event_date,recorded_at,recorded_by,recorded_by_email,recorded_by_role,lsc_students(student_id,full_name,grade_level,section)').eq('event_date',state.recordDate).eq('school_year_id',state.recordSchoolYearId||state.activeSchoolYearId||noYear).order('recorded_at',{ascending:false}).limit(1000);
+ const logQuery=fetchDailyLogs(state.recordDate,state.recordSchoolYearId||state.activeSchoolYearId||noYear);
  const classQuery=sb.from('lsc_classes').select('id,grade_level,section,school_year_id').order('grade_level').order('section');
  if(state.role==='official')classQuery.eq('school_year_id',state.activeSchoolYearId||noYear);
  else if(state.classId)classQuery.eq('id',state.classId);
@@ -150,7 +162,7 @@ function metrics(){
   const outs=todays.filter(x=>x.event_type==='OUT').length;
   const latest=new Map(); [...todays].sort((a,b)=>new Date(a.recorded_at)-new Date(b.recorded_at)).forEach(x=>latest.set(x.student_id,x.event_type));
   const inside=[...latest.values()].filter(v=>v==='IN').length;
-  return [['Students in Roster',state.students.length,'♙',state.students.filter(s=>!s.active).length+' pending/inactive'],['Time IN Today',ins,'↗','Recorded arrivals'],['Time OUT Today',outs,'↘','Recorded departures'],['Currently Inside',inside,'◉','Latest status is IN']];
+  return [['Students in Roster',state.students.filter(s=>!s.archived_at).length,'♙',state.students.filter(s=>!s.active&&!s.archived_at).length+' pending/inactive'],['Time IN Today',ins,'↗','Recorded arrivals'],['Time OUT Today',outs,'↘','Recorded departures'],['Currently Inside',inside,'◉','Latest status is IN']];
 }
 function overviewHTML(){
   const m=metrics();
@@ -218,7 +230,7 @@ function recordsHTML(){
  '<label class="field">Section<select data-recf="recSection">'+opt('','All sections',secF)+secs.map(x=>opt(x,x,secF)).join('')+'</select></label>'+
  '<div class="rc-export"><button type="button" data-act="export" class="btn btn-secondary">↓ Export CSV</button></div></div>'+
  '<div class="rc-report"><div class="rc-filters rc-sub"><label class="field">Section report (PDF) <small class="muted">uses the school date above</small><select id="arScope">'+classListScopeOptions(state.students.filter(x=>x.active))+'</select></label><div class="rc-export"><button type="button" class="btn btn-secondary" data-act="arGenerate">↓ Attendance per section (PDF)</button></div></div></div>'+
- '<div class="section-title" style="margin-top:18px"><h3>Attendance log</h3><span class="muted small">'+rows.length+' shown · up to 1,000 records per date</span></div>'+table+'</div>';
+ '<div class="section-title" style="margin-top:18px"><h3>Attendance log</h3><span class="muted small">'+rows.length+' shown · all matching daily records</span></div>'+table+'</div>';
 }
 function masterlistHTML(){
  if(state.role!=='class_mayor')return '<div class="notice">This page is for Class Mayors. LSC Officials can use the Student Directory.</div>';
@@ -867,11 +879,11 @@ function studentsHTML(){
  const q=state.query.toLowerCase().trim();
  const ps=state.photoStatus,photoOf=s=>!ps?'?':ps.have.has(s.student_id)?'yes':ps.unknown.has(s.student_id)?'?':'no';
  const gr=state.sdGrade||'',sec=state.sdSection||'',stt=state.sdStatus||'';
- const all=state.students;
+ const archived=state.students.filter(s=>s.archived_at),all=state.students.filter(s=>stt==='archived'?!!s.archived_at:!s.archived_at);
  const grades=[...new Set(all.map(s=>s.grade_level).filter(Boolean))].sort((x,y)=>String(x).localeCompare(String(y),undefined,{numeric:true}));
  const sections=[...new Set(all.filter(s=>!gr||s.grade_level===gr).map(s=>s.section).filter(Boolean))].sort((x,y)=>String(x).localeCompare(String(y),undefined,{numeric:true}));
  const rows=all.filter(s=>(!q||s.student_id.includes(q)||s.full_name.toLowerCase().includes(q)||(s.section||'').toLowerCase().includes(q))
-  &&(!gr||s.grade_level===gr)&&(!sec||s.section===sec)&&(!stt||(stt==='active'?s.active:!s.active))
+  &&(!gr||s.grade_level===gr)&&(!sec||s.section===sec)&&(!stt||stt==='archived'||(stt==='active'?s.active:!s.active))
   &&(state.photoFilter==='all'||(state.photoFilter==='missing'&&s.active&&photoOf(s)==='no')||(state.photoFilter==='has'&&photoOf(s)==='yes')));
  const pending=all.filter(x=>x.id_origin==='generated_pending_verification').length;
  const actv=all.filter(s=>s.active),nHave=ps?actv.filter(s=>photoOf(s)==='yes').length:0,nMiss=ps?actv.filter(s=>photoOf(s)==='no').length:0;
@@ -880,7 +892,7 @@ function studentsHTML(){
  const opt=(v,l,cur)=>'<option value="'+esc(v)+'"'+(String(v)===String(cur)?' selected':'')+'>'+esc(l)+'</option>';
  const ini=n=>{const p=String(n||'?').split(',');return ((p[0]||'?').trim()[0]||'?')+(((p[1]||'').trim()[0])||'');};
  const chip=(n,l,cls)=>'<div class="sd-chip '+(cls||'')+'"><b>'+n+'</b><span>'+l+'</span></div>';
- const stats='<div class="sd-stats">'+chip(all.length,'Students')+chip(actv.length,'Active')+
+ const stats='<div class="sd-stats">'+chip(all.length,'Students')+chip(actv.length,'Active')+chip(archived.length,'Archived')+
   (ps?chip(nHave,'With photo','ok')+chip(nMiss,'No photo',nMiss?'bad':'ok'):chip('—','Photos not checked'))+
   (pending?chip(pending,'Unverified ID','warn'):'')+'</div>';
  const pager=rows.length>PER?'<div class="sd-pager"><span class="muted small">Showing '+((pg-1)*PER+1)+'–'+Math.min(pg*PER,rows.length)+' of '+rows.length+'</span><div><button type="button" class="btn btn-secondary" data-act="sdPage" data-p="'+(pg-1)+'"'+(pg<=1?' disabled':'')+'>← Prev</button><span class="sd-pg">Page '+pg+' / '+pages+'</span><button type="button" class="btn btn-secondary" data-act="sdPage" data-p="'+(pg+1)+'"'+(pg>=pages?' disabled':'')+'>Next →</button></div></div>':'<div class="sd-pager"><span class="muted small">'+rows.length+' student'+(rows.length===1?'':'s')+'</span></div>';
@@ -892,7 +904,7 @@ function studentsHTML(){
  '<label class="field search">Find a student<input type="search" id="studentSearch" placeholder="Name, ID or section" value="'+esc(state.query)+'"></label>'+
  '<label class="field">Grade<select data-sdf="sdGrade">'+opt('','All grades',gr)+grades.map(g=>opt(g,g,gr)).join('')+'</select></label>'+
  '<label class="field">Section<select data-sdf="sdSection">'+opt('','All sections',sec)+sections.map(g=>opt(g,g,sec)).join('')+'</select></label>'+
- '<label class="field">Status<select data-sdf="sdStatus">'+opt('','Any status',stt)+opt('active','Active',stt)+opt('inactive','Inactive',stt)+'</select></label>'+
+ '<label class="field">Status<select data-sdf="sdStatus">'+opt('','Any status',stt)+opt('active','Active',stt)+opt('inactive','Inactive',stt)+opt('archived','Archived students',stt)+'</select></label>'+
  '<label class="field">Photo<select id="photoFilter">'+opt('all','All students',state.photoFilter)+opt('missing','No photo only',state.photoFilter)+opt('has','With photo only',state.photoFilter)+'</select></label>'+
  '</div><div class="sd-actions"><button type="button" class="btn btn-secondary" data-act="checkPhotos"'+(state.photoChecking?' disabled':'')+'>'+(state.photoChecking?'Checking photos…':'↻ Check photos')+'</button>'+
  (nMiss?'<button type="button" class="btn btn-secondary" data-act="noPhotoPdf">↓ No-photo list (PDF)</button><button type="button" class="btn btn-secondary" data-act="noPhotoCsv">↓ No-photo list (Excel)</button>':'')+
@@ -902,8 +914,8 @@ function studentsHTML(){
   return '<tr class="'+(s.active?'':'sd-off')+'"><td><div class="sd-who"><span class="sd-av" aria-hidden="true"'+(!state.demo&&p!=='no'?' data-sd-photo="'+esc(s.student_id)+'"':'')+'>'+esc(ini(s.full_name))+'</span><div><div class="sd-name">'+esc(s.full_name)+'</div><div class="sd-id mono">'+esc(s.student_id)+(unv?' <span class="badge out">Unverified ID</span>':'')+'</div></div></div></td>'+
   '<td>'+esc(s.grade_level||'—')+'<div class="muted small">'+esc(s.section||'—')+'</div></td>'+
   '<td>'+(p==='yes'?'<span class="badge">✓ Available</span>':p==='no'?'<span class="badge off">✗ No photo</span>':'<span class="muted small">—</span>')+'</td>'+
-  '<td><span class="badge '+(s.active?'':'off')+'">'+(s.active?'Active':'Inactive')+'</span></td>'+
-  '<td class="sd-end"><button class="linkbtn" data-act="editStudent" data-id="'+esc(s.id)+'">Edit</button> <button type="button" class="linkbtn" style="color:#b42318" data-act="deleteStudent" data-id="'+esc(s.id)+'">Delete</button></td></tr>';}).join('')+'</tbody></table></div>'+
+  '<td><span class="badge '+(s.active?'':'off')+'">'+(s.archived_at?'Archived':s.active?'Active':'Inactive')+'</span></td>'+
+  '<td class="sd-end">'+(s.archived_at?'<button type="button" class="linkbtn" data-act="restoreStudent" data-id="'+esc(s.id)+'">Restore</button>':'<button class="linkbtn" data-act="editStudent" data-id="'+esc(s.id)+'">Edit</button> <button type="button" class="linkbtn" data-act="archiveStudent" data-id="'+esc(s.id)+'">Archive</button>')+' <button type="button" class="linkbtn" style="color:#b42318" data-act="deleteStudent" data-id="'+esc(s.id)+'">Delete</button></td></tr>';}).join('')+'</tbody></table></div>'+
  (rows.length?'':'<div class="empty">No matching students.</div>')+pager+'</div>';
 }
 function schoolYearsHTML(){
@@ -1120,7 +1132,7 @@ function classesHTML(){
  const ps=state.photoStatus;
  const num=(x,y)=>String(x).localeCompare(String(y),undefined,{numeric:true});
  const mayorOf=c=>state.assignments.filter(a=>a.role==='class_mayor'&&a.class_id===c.id);
- const info=c=>{const st=state.students.filter(s=>s.class_id===c.id),act=st.filter(s=>s.active);
+ const info=c=>{const st=state.students.filter(s=>s.class_id===c.id&&!s.archived_at),act=st.filter(s=>s.active);
   return {c,total:st.length,active:act.length,mayors:mayorOf(c),noPhoto:ps?act.filter(s=>!ps.have.has(s.student_id)&&!ps.unknown.has(s.student_id)).length:null};};
  const list=state.classes.map(info);
  const grades=[...new Set(list.map(x=>x.c.grade_level))].sort(num);
@@ -1191,11 +1203,23 @@ function studentModal(student){
  modal.querySelector('input[name=student_id]')?.focus();
 }
 const deletingStudents=new Set();
+async function setStudentArchived(id,archive,button){
+ if(state.role!=='official'||deletingStudents.has(id))return;
+ const student=state.students.find(s=>s.id===id);if(!student||Boolean(student.archived_at)===archive)return;
+ if(!confirm((archive?'Archive ':'Restore ')+student.full_name+' ('+student.student_id+')? '+(archive?'Attendance will be disabled and the student will be hidden from the normal directory. All linked records are kept.':'The student returns to the directory as Inactive. Review the record before reactivating attendance.')))return;
+ deletingStudents.add(id);if(button)button.disabled=true;
+ try{
+  let patch={archived_at:archive?new Date().toISOString():null,active:false};
+  if(!state.demo){const {data,error}=await sb.from('lsc_students').update(patch).eq('id',id).eq('school_year_id',state.activeSchoolYearId).select('id,archived_at,active');if(error)throw error;if(data?.length!==1)throw new Error('Student was not updated. Refresh the directory.');patch={archived_at:data[0].archived_at,active:data[0].active};}
+  Object.assign(student,patch);state.sdPage=1;render();toast(archive?'Student archived. Attendance history preserved.':'Student restored as Inactive.');
+ }catch(e){toast(e.message||'Could not update archive status.',true);}
+ finally{deletingStudents.delete(id);if(button)button.disabled=false;}
+}
 async function deleteStudent(id,button){
  if(state.role!=='official'||deletingStudents.has(id))return;
  const student=state.students.find(s=>s.id===id);
  if(!student)return toast('Student not found. Refresh the directory.',true);
- if(!confirm('Delete '+student.full_name+' ('+student.student_id+')? This permanently removes an unlinked student. Students with attendance or other linked records cannot be deleted; set them to Inactive instead.'))return;
+ if(!confirm('Delete '+student.full_name+' ('+student.student_id+')? This permanently removes an unlinked student. Students with attendance or other linked records cannot be deleted; use Archive instead.'))return;
  deletingStudents.add(id);if(button)button.disabled=true;
  try{
   if(!state.demo){
@@ -1207,7 +1231,7 @@ async function deleteStudent(id,button){
   const url=sdPhotoCache.get(student.student_id);if(url)URL.revokeObjectURL(url);sdPhotoCache.delete(student.student_id);
   for(const key of ['have','missing','unknown'])state.photoStatus?.[key]?.delete(student.student_id);
   document.querySelector('.modal-backdrop')?.remove();render();toast('Student deleted successfully.');
- }catch(e){toast(e.message||'Could not delete student.',true);}
+ }catch(e){if(e.code==='23503'&&!student.archived_at){deletingStudents.delete(id);await setStudentArchived(id,true,button);}else toast(e.message||'Could not delete student.',true);}
  finally{deletingStudents.delete(id);if(button)button.disabled=false;}
 }
 async function saveStudent(form){
@@ -1380,6 +1404,7 @@ document.addEventListener('click',async e=>{
  if(act==='sdClear'){state.query='';state.sdGrade='';state.sdSection='';state.sdStatus='';state.photoFilter='all';state.sdPage=1;render();return;}
  if(act==='editStudent')studentModal(state.students.find(s=>s.id===b.dataset.id));
  if(act==='deleteStudent'){await deleteStudent(b.dataset.id,b);return;}
+ if(act==='archiveStudent'||act==='restoreStudent'){await setStudentArchived(b.dataset.id,act==='archiveStudent',b);return;}
  if(act==='revokeRole')await revokeRole(b.dataset.id);
  if(act==='closeModal')document.querySelector('.modal-backdrop')?.remove();
 });
