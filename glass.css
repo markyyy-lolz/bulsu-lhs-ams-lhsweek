@@ -63,6 +63,7 @@ button:active:not(:disabled){transform:scale(.98)}
 /* Main application shell */
 .shell{gap:14px;padding:12px;align-items:stretch}
 .sidebar{
+  scrollbar-width: none;
   width:260px;min-width:260px;height:calc(100vh - 24px);top:12px;border-radius:24px;
   padding:25px 14px;overflow-y:auto;overflow-x:hidden;
   background:linear-gradient(158deg,rgba(16,41,83,.92),rgba(25,56,106,.83) 65%,rgba(53,77,129,.81));
