@@ -740,6 +740,8 @@ window.addEventListener('pagehide',stopCamera);
 // ===== Class mayor selfie check-in (once per day, when enabled by the LSC) =====
 const SELFIE_DAY_KEY='lsc_selfie_day',SELFIE_Q_KEY='lsc_selfie_queue';
 const phtDay=()=>new Date(Date.now()+8*3600e3).toISOString().slice(0,10);
+function expireSelfieQueue(){try{const q=readJSON(SELFIE_Q_KEY,null);if(q&&q.day!==phtDay())localStorage.removeItem(SELFIE_Q_KEY);}catch{}}
+expireSelfieQueue();setInterval(expireSelfieQueue,15000);window.addEventListener('pageshow',expireSelfieQueue);
 let selfieBusy=false;
 async function beginMayorSession(){
  if(state.demo||!state.authorized||state.operatorRole!=='class_mayor'||state.endingSession||state.mayorSession==='CLOSED'||!navigator.onLine)return;
@@ -748,6 +750,7 @@ async function beginMayorSession(){
 }
 async function flushSelfieQueue(){
   const q=readJSON(SELFIE_Q_KEY,null);if(!q)return;
+  if(q.day!==phtDay()||q.email!==state.operatorEmail){localStorage.removeItem(SELFIE_Q_KEY);return;}
   try{const {error}=await client.rpc('lsc_submit_selfie',{p_image:q.image||null,p_reason:q.reason||null,p_auto:false});
     if(!error||!isNetworkError(error))localStorage.removeItem(SELFIE_Q_KEY);}catch{}
 }
@@ -809,7 +812,7 @@ async function selfieGate(){
    '<div id="sgReasonBox" hidden><textarea class="sg-reason" id="sgReason" maxlength="200" placeholder="Why can\'t you take a selfie?"></textarea></div>'+
    '<div class="sg-actions"><button id="sgSnap" class="sg-main" type="button">Take selfie</button><button id="sgRetake" type="button" hidden>Retake</button><button id="sgUse" class="sg-main sg-ok" type="button" hidden>Use this photo</button><button id="sgReasonGo" class="sg-main" type="button" hidden>Continue</button></div>'+
    '<button id="sgSkip" class="sg-skip" type="button" hidden>Camera not working? Continue with a reason</button>'+
-   '<p class="sg-priv">Your photo is seen by LSC officials only and deleted after 7 days.</p></div>';
+   '<p class="sg-priv">Your photo is seen by LSC officials only and automatically deleted after 11:59 PM Philippine time each day.</p></div>';
   document.body.appendChild(ov);
   const q=id=>ov.querySelector(id),msg=q('#sgMsg'),vid=q('#sgVid'),img=q('#sgImg');
   let stream=null,jpeg=null,busy=false,autoMsg='';
@@ -822,9 +825,9 @@ async function selfieGate(){
       const {data:sub,error}=await client.rpc('lsc_submit_selfie',{p_image:image,p_reason:reason,p_auto:false});
       if(!error&&sub?.attendance==='IN')autoMsg='Your Time IN was recorded at '+new Date(sub.at||Date.now()).toLocaleTimeString('en-PH',{timeZone:'Asia/Manila',hour:'numeric',minute:'2-digit'})+'.';
       else if(!error&&sub?.attendance==='ALREADY')autoMsg='Your attendance for today was already recorded.';
-      if(error&&isNetworkError(error))localStorage.setItem(SELFIE_Q_KEY,JSON.stringify({image,reason}));
+      if(error&&isNetworkError(error))localStorage.setItem(SELFIE_Q_KEY,JSON.stringify({image,reason,day:phtDay(),email:state.operatorEmail}));
       else if(error){msg.textContent='Could not save: '+error.message;busy=false;q('#sgUse').disabled=false;q('#sgReasonGo').disabled=false;return;}
-    }catch{try{localStorage.setItem(SELFIE_Q_KEY,JSON.stringify({image,reason}))}catch{}}
+    }catch{try{localStorage.setItem(SELFIE_Q_KEY,JSON.stringify({image,reason,day:phtDay(),email:state.operatorEmail}))}catch{}}
     try{sessionStorage.setItem(SELFIE_DAY_KEY,phtDay()+':'+state.operatorEmail)}catch{}
     q('#sgTitle').textContent='Thank you!';msg.textContent='Check-in recorded. '+(autoMsg||'Opening attendance…');
     await new Promise(r=>setTimeout(r,autoMsg?2200:700));
