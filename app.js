@@ -903,7 +903,7 @@ function studentsHTML(){
   '<td>'+esc(s.grade_level||'—')+'<div class="muted small">'+esc(s.section||'—')+'</div></td>'+
   '<td>'+(p==='yes'?'<span class="badge">✓ Available</span>':p==='no'?'<span class="badge off">✗ No photo</span>':'<span class="muted small">—</span>')+'</td>'+
   '<td><span class="badge '+(s.active?'':'off')+'">'+(s.active?'Active':'Inactive')+'</span></td>'+
-  '<td class="sd-end"><button class="linkbtn" data-act="editStudent" data-id="'+esc(s.id)+'">Edit</button></td></tr>';}).join('')+'</tbody></table></div>'+
+  '<td class="sd-end"><button class="linkbtn" data-act="editStudent" data-id="'+esc(s.id)+'">Edit</button> <button type="button" class="linkbtn" style="color:#b42318" data-act="deleteStudent" data-id="'+esc(s.id)+'">Delete</button></td></tr>';}).join('')+'</tbody></table></div>'+
  (rows.length?'':'<div class="empty">No matching students.</div>')+pager+'</div>';
 }
 function schoolYearsHTML(){
@@ -1190,6 +1190,26 @@ function studentModal(student){
  root.appendChild(modal);
  modal.querySelector('input[name=student_id]')?.focus();
 }
+const deletingStudents=new Set();
+async function deleteStudent(id,button){
+ if(state.role!=='official'||deletingStudents.has(id))return;
+ const student=state.students.find(s=>s.id===id);
+ if(!student)return toast('Student not found. Refresh the directory.',true);
+ if(!confirm('Delete '+student.full_name+' ('+student.student_id+')? This permanently removes an unlinked student. Students with attendance or other linked records cannot be deleted; set them to Inactive instead.'))return;
+ deletingStudents.add(id);if(button)button.disabled=true;
+ try{
+  if(!state.demo){
+   const {data,error}=await sb.from('lsc_students').delete().eq('id',id).eq('school_year_id',state.activeSchoolYearId).select('id');
+   if(error)throw error;
+   if(data?.length!==1)throw new Error('Student was not deleted. Check permissions and refresh the directory.');
+  }else if(state.logs.some(l=>l.student_id===id))throw new Error('Student has attendance history. Set enrollment status to Inactive instead.');
+  state.students=state.students.filter(s=>s.id!==id);
+  const url=sdPhotoCache.get(student.student_id);if(url)URL.revokeObjectURL(url);sdPhotoCache.delete(student.student_id);
+  for(const key of ['have','missing','unknown'])state.photoStatus?.[key]?.delete(student.student_id);
+  document.querySelector('.modal-backdrop')?.remove();render();toast('Student deleted successfully.');
+ }catch(e){toast(e.message||'Could not delete student.',true);}
+ finally{deletingStudents.delete(id);if(button)button.disabled=false;}
+}
 async function saveStudent(form){
  if(state.role!=='official')return toast('LSC Official access required.',true);
  const rowid=form.elements.rowid.value;
@@ -1359,6 +1379,7 @@ document.addEventListener('click',async e=>{
  if(act==='sdPage'){state.sdPage=Number(b.dataset.p)||1;render();document.querySelector('.sd-card')?.scrollIntoView({block:'start'});return;}
  if(act==='sdClear'){state.query='';state.sdGrade='';state.sdSection='';state.sdStatus='';state.photoFilter='all';state.sdPage=1;render();return;}
  if(act==='editStudent')studentModal(state.students.find(s=>s.id===b.dataset.id));
+ if(act==='deleteStudent'){await deleteStudent(b.dataset.id,b);return;}
  if(act==='revokeRole')await revokeRole(b.dataset.id);
  if(act==='closeModal')document.querySelector('.modal-backdrop')?.remove();
 });
