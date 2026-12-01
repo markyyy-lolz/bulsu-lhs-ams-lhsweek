@@ -23,6 +23,8 @@ const state = {
   maintenance: false,
   mayorSession: null,
   endingSession: false,
+  timeOutOpensAt: null,
+  timeOutClosesAt: null,
   authorized: false,
   operatorEmail: '',
   operatorRole: '',
@@ -235,6 +237,11 @@ function updateClock() {
   $('#clockDate').textContent=date.toLocaleDateString('en-PH',{timeZone:'Asia/Manila',weekday:'short',month:'short',day:'numeric',year:'numeric'})+' · PHT';
   window.lscKiosk?.tick({ready:state.demo||state.authorized,demo:state.demo,label:state.operatorRole==='class_mayor'?'Class Mayor':state.operatorRole==='attendance_volunteer'?'Volunteer':state.operatorRole==='official'?'LSC Official':'Station ready',offline:!navigator.onLine,queued:getQueue().length});
 }
+function formatAttendanceTime(value){
+  const m=/^(\d{2}):(\d{2})$/.exec(String(value||''));
+  if(!m)return '';
+  const hour=Number(m[1]);return (hour%12||12)+':'+m[2]+' '+(hour<12?'AM':'PM');
+}
 function updateStation() {
   if(state.demo) {
     stationLabel.textContent='Demo terminal active';
@@ -251,7 +258,15 @@ function updateStation() {
   stationDot.classList.toggle('ok',state.demo||(state.authorized&&!state.maintenance));
   const sessionLocked=!state.demo&&state.operatorRole==='class_mayor'&&!['ACTIVE','DISABLED','SKIPPED'].includes(state.mayorSession);
   recordButton.disabled=state.busy||state.endingSession||sessionLocked||(!state.demo&&(!state.authorized||state.maintenance));
-  if(signOutButton){signOutButton.textContent=state.operatorRole==='class_mayor'?'Time OUT & Sign Out':'Sign out attendance station';signOutButton.disabled=state.endingSession||state.busy;}
+  if(signOutButton){
+    const mayor=state.operatorRole==='class_mayor';
+    signOutButton.textContent=state.endingSession?'Signing out…':mayor?'Sign Out with Time OUT':'Sign out attendance station';
+    signOutButton.disabled=state.endingSession||state.busy;
+    const opens=formatAttendanceTime(state.timeOutOpensAt),closes=formatAttendanceTime(state.timeOutClosesAt);
+    if(mayor&&state.authorized&&!state.demo&&!state.maintenance&&state.mayorSession==='ACTIVE'){
+      stationDetail.textContent+='\nSign Out with Time OUT'+(opens||closes?': '+(opens&&closes?opens+' – '+closes:opens?'from '+opens:'until '+closes)+' PHT':': records your actual sign-out time.');
+    }
+  }
   studentInput.disabled=!state.demo&&state.maintenance;
   demoButton.textContent=state.demo?'Exit Demo Mode':'Try Demo Mode';
   activationNotice.hidden=state.demo||(state.authorized&&!state.maintenance);
@@ -708,11 +723,11 @@ demoButton.addEventListener('click',async()=>{
 if(signOutButton)signOutButton.addEventListener('click',async()=>{
   if(state.busy||state.endingSession)return;
   const mayor=state.operatorRole==='class_mayor';
-  if(!window.confirm(mayor?'End attendance session? Your own Time OUT will be recorded before signing out.':'Sign out of this supervised attendance station?'))return;
+  if(!window.confirm(mayor?(state.mayorSession==='ACTIVE'?'Sign Out with Time OUT? Your own attendance Time OUT will be recorded using the server clock, then your account will be signed out. Your classmates’ records will not change.':'Sign out of this attendance station? Time OUT will be recorded only if you have an active attendance session.'): 'Sign out of this supervised attendance station?'))return;
   state.endingSession=true;updateStation();
   if(mayor){
     try{await flushQueue();if(getQueue().length)throw new Error('Pending scans must sync before signing out.');const {data,error}=await client.rpc('lsc_mayor_attendance_session',{p_action:'end'});if(error)throw error;state.mayorSession='CLOSED';}
-    catch(e){state.endingSession=false;updateStation();appendMessage('ERROR','Time OUT not recorded',[e.message||'Please retry.']);return;}
+    catch(e){state.endingSession=false;updateStation();appendMessage('ERROR','Sign Out with Time OUT unavailable',[(e.message||'Please retry.').replace(/\b(\d{2}:\d{2})\b/g,t=>formatAttendanceTime(t)||t),'Your attendance session has not been signed out.']);return;}
   }
   selectAttendanceMethod('manual');
   if(state.resetTimer)clearTimeout(state.resetTimer);
@@ -860,7 +875,7 @@ async function selfieGate(){
 let kioskInfoTimer=null;
 async function refreshKioskInfo(){
   if(state.demo||!navigator.onLine)return;
-  try{const {data,error}=await client.rpc('lsc_kiosk_info');if(!error&&data){state.maintenance=Boolean(data.maintenance_mode);updateStation();window.lscKiosk?.setInfo({...data,announcement:state.maintenance?'Maintenance Mode — attendance recording paused':data.announcement});}}catch(e){}
+  try{const {data,error}=await client.rpc('lsc_kiosk_info');if(!error&&data){state.maintenance=Boolean(data.maintenance_mode);state.timeOutOpensAt=data.time_out_opens_at||null;state.timeOutClosesAt=data.time_out_closes_at||null;updateStation();window.lscKiosk?.setInfo({...data,announcement:state.maintenance?'Maintenance Mode — attendance recording paused':data.announcement});}}catch(e){}
 }
 window.addEventListener('kiosk:enter',()=>{void preloadClassPhotos();void refreshKioskInfo();clearInterval(kioskInfoTimer);kioskInfoTimer=setInterval(()=>{if(document.body.classList.contains('kiosk'))void refreshKioskInfo();},300000);camera.mode='manual';selectAttendanceMethod('camera');updateClock();});
 window.addEventListener('kiosk:exit',()=>{selectAttendanceMethod('manual');});
