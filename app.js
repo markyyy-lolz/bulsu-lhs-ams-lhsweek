@@ -69,13 +69,12 @@ async function refreshLogs(){
 }
 async function loadData(){
  if(state.demo)return;
- const meta=await sb.rpc('lsc_active_school_year');
+ const [meta,years,ms]=await Promise.all([sb.rpc('lsc_active_school_year'),state.role==='official'?sb.rpc('lsc_school_year_list'):Promise.resolve(null),state.role==='official'?Promise.resolve(sb.rpc('lsc_mayor_students')).catch(()=>null):Promise.resolve(null)]);
  if(meta.error){toast(meta.error.message||'Unable to load the active school year.',true);return;}
  state.activeSchoolYearId=meta.data?.id||null;
  state.activeSchoolYearLabel=meta.data?.label||'No active school year';
  if(!state.recordSchoolYearId)state.recordSchoolYearId=state.activeSchoolYearId;
  if(state.role==='official'){
-  const years=await sb.rpc('lsc_school_year_list');
   if(years.error){toast(years.error.message||'Unable to load school year history.',true);return;}
   state.schoolYears=years.data?.years||[];
   state.activeSchoolYearId=years.data?.active_year_id||state.activeSchoolYearId;
@@ -94,7 +93,7 @@ async function loadData(){
  if(s.error||l.error||c.error||a.error){toast(s.error?.message||l.error?.message||c.error?.message||a.error?.message||'Unable to load data.',true);return;}
  state.students=s.data||[];state.logs=l.data||[];state.classes=c.data||[];state.assignments=a.data||[];
  state.mayorStudents={};
- if(state.role==='official'){try{const ms=await sb.rpc('lsc_mayor_students');(ms.data||[]).forEach(x=>{state.mayorStudents[String(x.email).toLowerCase()]=x.student_id+' · '+x.full_name;});}catch{}}
+ if(state.role==='official'&&!ms?.error){(ms?.data||[]).forEach(x=>{state.mayorStudents[String(x.email).toLowerCase()]=x.student_id+' · '+x.full_name;});}
 }
 function brand(){return '<img src="./assets/lsc-glass-logo.png?v=2" class="lsc-logo" alt="LSC official crest"><span><span class="brand-title" style="display:block">Attendance System</span><span class="brand-sub">BULSU LABORATORY HIGH SCHOOL</span></span>';}
 function loginHTML(){
@@ -722,7 +721,8 @@ function syncDirectoryPhotos(){
  if(owner!==sdPhotoScope){clearDirectoryPhotos();sdPhotoScope=owner;}
  if(!owner||state.page!=='students')return;
  const nodes=[...root.querySelectorAll('[data-sd-photo]')];
- const visible=new Set(nodes.map(el=>el.dataset.sdPhoto));
+ const pageIds=new Set(nodes.map(el=>el.dataset.sdPhoto));
+ const visible=new Set(nodes.filter(el=>{const r=el.getBoundingClientRect();return r.bottom>=-240&&r.top<=window.innerHeight+240&&r.right>=0&&r.left<=window.innerWidth;}).map(el=>el.dataset.sdPhoto));
  for(const el of nodes){
   const url=sdPhotoCache.get(el.dataset.sdPhoto);
   if(url&&!el.querySelector('img')){
@@ -735,7 +735,7 @@ function syncDirectoryPhotos(){
  // Keep a small session-only cache; never evict an image on the current page.
  for(const [sid,url] of sdPhotoCache){
   if(sdPhotoCache.size<=120)break;
-  if(!visible.has(sid)){if(url)URL.revokeObjectURL(url);sdPhotoCache.delete(sid);}
+  if(!pageIds.has(sid)){if(url)URL.revokeObjectURL(url);sdPhotoCache.delete(sid);}
  }
  if(state.photoChecking)return;
  for(const sid of visible){
@@ -746,6 +746,10 @@ function syncDirectoryPhotos(){
   void loadDirectoryPhoto(sid,request);
  }
 }
+let directoryPhotoFrame=0;
+function scheduleDirectoryPhotos(){if(state.page==='students'&&!directoryPhotoFrame)directoryPhotoFrame=requestAnimationFrame(()=>{directoryPhotoFrame=0;syncDirectoryPhotos();});}
+window.addEventListener('scroll',scheduleDirectoryPhotos,{capture:true,passive:true});
+window.addEventListener('resize',scheduleDirectoryPhotos,{passive:true});
 async function loadDirectoryPhoto(sid,request){
  let url=null;
  try{
@@ -1368,14 +1372,20 @@ document.addEventListener('keydown',e=>{
  }
 });
 root.addEventListener('change',e=>{if(e.target.id==='idcScope'||e.target.id==='idcReset'||e.target.id==='idcOne'){idcUpdate();}if(e.target.dataset&&e.target.dataset.recf){state[e.target.dataset.recf]=e.target.value;render();return;}if(e.target.dataset&&e.target.dataset.sdf){const k=e.target.dataset.sdf;state[k]=e.target.value;if(k==='sdGrade')state.sdSection='';state.sdPage=1;render();return;}if(e.target.id==='photoFilter'){state.photoFilter=e.target.value;state.sdPage=1;render();return;}if(e.target.id==='clFile'&&e.target.files?.[0]){const f=e.target.files[0];e.target.value='';void importSexCsv(f);return;}if(e.target.id==='corrKind'){const rm=e.target.value==='REMOVE';document.getElementById('corrTimeWrap').hidden=rm;document.getElementById('corrEventWrap').hidden=!rm;document.getElementById('corrLoadBtn').hidden=!rm;const t=document.querySelector('#corrForm [name=time]');if(t)t.required=!rm;}if(e.target.id==='roleSelect'){const wrap=document.getElementById('roleClassWrap');if(wrap){wrap.hidden=e.target.value==='official';const sw=document.getElementById('roleStudentWrap');if(sw)sw.hidden=e.target.value==='official';document.getElementById('roleClassSelect').required=e.target.value==='class_mayor';}}});
+let directorySearchTimer;
 root.addEventListener('input',e=>{
  if(e.target.id==='idcOne'){idcUpdate();return;}
  if(e.target.id==='roleSearch'){state.roleQuery=e.target.value;const sel=e.target.selectionStart;render();const nx=document.getElementById('roleSearch');nx?.focus();nx?.setSelectionRange(sel,sel);return;}
  if(e.target.id==='studentSearch'){
   state.query=e.target.value;state.sdPage=1;
-  const sel=e.target.selectionStart;
-  render();
-  const next=document.getElementById('studentSearch');next?.focus();next?.setSelectionRange(sel,sel);
+  clearTimeout(directorySearchTimer);
+  const query=state.query;
+  directorySearchTimer=setTimeout(()=>{
+   if(state.page!=='students'||state.query!==query)return;
+   const focused=document.activeElement?.id==='studentSearch';
+   render();
+   if(focused)document.getElementById('studentSearch')?.focus({preventScroll:true});
+  },150);
  }
 });
 window.addEventListener('hashchange',async()=>{
