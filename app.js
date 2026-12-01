@@ -317,7 +317,7 @@ function settingsHTML(){
  P.kiosk=grp('Kiosk screen',
    '<label class="set-wide">Idle-screen announcement <small>max 140 characters, empty = none</small><input type="text" name="kiosk_announcement" maxlength="140" value="'+esc(d.kiosk_announcement||'')+'" placeholder="e.g. Welcome to LHS Week! Please have your ID ready."></label>')+
  grp('Class mayors',
-   row('Selfie check','Mayors take a selfie when they open the Attendance page (once per session). Visible to officials only, deleted after 7 days. Needs school approval (minors).',sw('mayor_selfie',d.mayor_selfie),true)+
+   row('Selfie check','Mayors take a selfie when they open the Attendance page (once per session). Visible to officials only, automatically deleted after 11:59 PM (Philippine time) each day. Needs school approval (minors).',sw('mayor_selfie',d.mayor_selfie),true)+
    row('Auto Time IN after selfie','Records the mayor’s own Time IN once a day. Set each mayor’s Student ID under Role Assignments. The selfie is a check by people, not face matching.',sw('mayor_auto_attendance',d.mayor_auto_attendance))+
    '<div class="set-foot"><button type="button" class="btn btn-secondary" data-act="mayorCheckins">View today’s mayor check-ins</button></div>');
  P.telegram=grp('Reports &amp; alerts <small>Philippine time</small>',
