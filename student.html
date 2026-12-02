@@ -147,6 +147,7 @@ body.kiosk #recentScans{display:none}
      <div class="scanner-frame" id="attendanceScannerHolder"><div id="attendanceReader"></div><div id="scannerPlaceholder" class="scanner-placeholder">▣<span>Camera opens after you select this option</span></div></div>
      <p id="cameraStatus" class="scanner-status" role="status" aria-live="polite">Camera is not active.</p>
      <button type="button" id="restartCameraButton" class="btn btn-secondary scanner-retry" hidden>Restart Camera</button>
+     <button type="button" id="switchCameraButton" class="btn btn-secondary scanner-retry" hidden>Switch Camera</button>
      <p class="scanner-instructions">Class Mayor: point the camera at your classmate's ID QR code or barcode. The code must contain the registered 7–12 digit Student ID. A successful scan records attendance immediately—no additional button needed.</p>
     </div>
    </div>
@@ -170,5 +171,5 @@ body.kiosk #recentScans{display:none}
  <footer class="student-footer">LSC Attendance Monitor · Independent prototype · Powered by Azure&lt;3 · School approval required.<br>Student attendance information is handled through Supabase, never stored on GitHub Pages.</footer>
 </main>
 <script src="./kiosk.js?v=20261201-perf1"></script>
-<script type="module" src="./student.js?v=20261202-camera-skip-limit"></script>
+<script type="module" src="./student.js?v=20261202-scanner-recovery"></script>
 </body></html>
