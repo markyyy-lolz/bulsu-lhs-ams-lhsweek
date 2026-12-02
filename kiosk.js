@@ -174,11 +174,11 @@
   // USB/Bluetooth barcode scanners type the ID like a keyboard and press Enter
   let buf='',lastKey=0;
   document.addEventListener('keydown',e=>{
-    if(!document.body.classList.contains('kiosk'))return;
+    if(!document.body.classList.contains('kiosk')||document.getElementById('selfieGate')||e.ctrlKey||e.altKey||e.metaKey||e.repeat||e.target?.closest?.('input,textarea,select,[contenteditable]')){buf='';return;}
     const now=Date.now();if(now-lastKey>300)buf='';lastKey=now;
-    if(/^[0-9]$/.test(e.key))buf+=e.key;
-    else if(e.key==='Enter'){if(/^[0-9]{7,12}$/.test(buf))window.dispatchEvent(new CustomEvent('kiosk:id',{detail:buf}));buf='';}
-    else if(e.key==='Escape'){}
+    if(/^[0-9]$/.test(e.key)){buf+=e.key;if(buf.length>12)buf='';}
+    else if(e.key==='Enter'){const id=buf;buf='';if(/^[0-9]{7,12}$/.test(id)){e.preventDefault();window.dispatchEvent(new CustomEvent('kiosk:id',{detail:id}));}}
+    else buf='';
   });
   document.addEventListener('visibilitychange',()=>{if(!document.hidden&&document.body.classList.contains('kiosk'))wakeLock();});
   window.lscKiosk={setInfo,enter,exit,signal,photo,cachedPhoto,clearPhotos,tick,isOn:()=>document.body.classList.contains('kiosk')};
