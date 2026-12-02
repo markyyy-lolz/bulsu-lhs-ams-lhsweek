@@ -44,27 +44,36 @@ const demoRoster = [
 
 const camera={
   mode:'manual', scanner:null, generation:0, scanBusy:false, lastScans:new Map(),
-  stopTask:Promise.resolve()
+  task:Promise.resolve(), starting:false, ready:false, recoveryCount:0, frameTimer:null, resumePending:false
 };
 let scannerLibraryPromise=null;
 const cameraStatus=$('#cameraStatus');
 const cameraRetry=$('#restartCameraButton');
 const scannerPlaceholder=$('#scannerPlaceholder');
+const cameraSwitch=$('#switchCameraButton');
 function scannerMessage(message,failed=false){
   if(cameraStatus){cameraStatus.textContent=message;cameraStatus.classList.toggle('failed',failed);}
 }
+function cameraAllowed(){
+  return camera.mode==='camera'&&!document.hidden&&!state.endingSession&&!selfieBusy&&!document.getElementById('selfieGate')&&(state.demo||(state.authorized&&!state.maintenance&&(state.operatorRole!=='class_mayor'||['ACTIVE','DISABLED','SKIPPED'].includes(state.mayorSession))));
+}
+async function releaseScanner(){
+  clearInterval(camera.frameTimer);camera.frameTimer=null;
+  const old=camera.scanner;camera.scanner=null;camera.ready=false;
+  if(!old)return;
+  try{await old.stop();}catch{}
+  const video=document.querySelector('#attendanceReader video');
+  try{video?.srcObject?.getTracks().forEach(t=>t.stop());}catch{}
+  try{old.clear();}catch{}
+}
 function stopCamera(){
-  camera.generation++;
-  camera.scanBusy=false;
-  const old=camera.scanner;
-  camera.scanner=null;
-  if(old){
-    camera.stopTask=Promise.resolve().then(()=>old.stop()).catch(()=>{}).then(()=>{
-      try{old.clear()}catch(e){}
-    });
-  }
+  camera.generation++;camera.starting=false;camera.ready=false;
+  clearInterval(camera.frameTimer);camera.frameTimer=null;
+  camera.task=camera.task.catch(()=>{}).then(releaseScanner);
   if(scannerPlaceholder)scannerPlaceholder.hidden=false;
   if(cameraRetry)cameraRetry.hidden=true;
+  if(cameraSwitch)cameraSwitch.hidden=true;
+  return camera.task;
 }
 async function ensureBarcodeLibrary(){
   if(window.Html5Qrcode)return;
@@ -73,13 +82,13 @@ async function ensureBarcodeLibrary(){
       const script=document.createElement('script');
       script.src='https://cdn.jsdelivr.net/npm/html5-qrcode@2.3.8/html5-qrcode.min.js';
       script.async=true;
-      script.onload=resolve;
-      script.onerror=()=>reject(new Error('Camera scanning library failed to load'));
+      const timer=setTimeout(()=>{script.remove();reject(new Error('Scanner library timed out. Check your connection and retry.'));},15000);
+      script.onload=()=>{clearTimeout(timer);if(window.Html5Qrcode)resolve();else{script.remove();reject(new Error('Scanner library unavailable'));}};
+      script.onerror=()=>{clearTimeout(timer);script.remove();reject(new Error('Camera scanning library failed to load'));};
       document.head.appendChild(script);
     }).catch(error=>{scannerLibraryPromise=null;throw error;});
   }
   await scannerLibraryPromise;
-  if(!window.Html5Qrcode)throw new Error('Camera scanning is unavailable on this browser');
 }
 function studentIdFromScan(raw){
   const value=String(raw||'').trim();
@@ -88,13 +97,14 @@ function studentIdFromScan(raw){
   return tagged?tagged[1]:null;
 }
 async function onCameraScan(raw){
-  if(camera.mode!=='camera'||camera.scanBusy||state.busy)return;
+  if(!cameraAllowed()||camera.scanBusy||state.busy)return;
   const studentId=studentIdFromScan(raw);
   if(!studentId){
     scannerMessage('Code read, but it does not contain a 7–12 digit Student ID. Use a school ID QR/barcode.',true);
     return;
   }
   const time=Date.now();
+  if(camera.failedId===studentId&&time<(camera.failedUntil||0))return;
   for(const [id,stamp] of camera.lastScans){
     if(time-stamp>8000)camera.lastScans.delete(id);
   }
@@ -116,85 +126,107 @@ async function onCameraScan(raw){
     }else if(status==='DUPLICATE'){
       scannerMessage('This ID was already recorded recently. No duplicate attendance was added.');
     }else if(status==='COOLDOWN'){
-      scannerMessage('Too early for Time OUT. See the message above.',true);
+      scannerMessage('Attendance is outside the permitted time or cooldown. See the result message.',true);
     }else{
-      camera.lastScans.set(studentId,Date.now()-116000);
+      camera.lastScans.delete(studentId);camera.failedId=studentId;camera.failedUntil=Date.now()+2000;
       scannerMessage('Attendance was not recorded. Verify the ID or class and scan again.',true);
     }
-  }finally{camera.scanBusy=false;}
+  }catch(error){camera.lastScans.delete(studentId);camera.failedId=studentId;camera.failedUntil=Date.now()+2000;scannerMessage('Scan could not be processed. Check the connection and try again.',true);}
+  finally{camera.scanBusy=false;}
 }
-async function startCamera(){
+function startCamera(force=false,automatic=false){
+  if(!cameraAllowed()){
+    if(camera.mode==='camera'){camera.resumePending=true;if(!document.hidden){scannerMessage('Complete sign-in and attendance check-in first. If maintenance is active, wait for it to end.',true);if(cameraRetry)cameraRetry.hidden=false;}}
+    return Promise.resolve();
+  }
+  camera.resumePending=false;
+  if(!force&&(camera.starting||camera.ready))return camera.task;
+  if(!automatic)camera.recoveryCount=0;
   stopCamera();
   const generation=camera.generation;
-  if(camera.mode!=='camera')return;
-  if(!state.authorized&&!state.demo){
-    scannerMessage('The Class Mayor or an approved attendance operator must sign in on this device before camera scanning.',true);
-    return;
-  }
-  if(!navigator.mediaDevices?.getUserMedia){
-    scannerMessage('Camera access is unsupported. Switch to Enter Student ID to continue.',true);
-    if(cameraRetry)cameraRetry.hidden=false;
-    return;
-  }
+  camera.starting=true;
   scannerMessage('Opening device camera…');
-  if(cameraRetry)cameraRetry.hidden=true;
+  camera.task=camera.task.catch(()=>{}).then(async()=>{
+    const current=()=>generation===camera.generation&&cameraAllowed();
+    try{
+      if(!current())return;
+      if(!navigator.mediaDevices?.getUserMedia)throw new Error('Camera access is unsupported in this browser');
+      await ensureBarcodeLibrary();
+      if(!current())return;
+      const formats=window.Html5QrcodeSupportedFormats||{};
+      const supported=['QR_CODE','CODE_128','CODE_39','CODE_93','EAN_13','EAN_8','UPC_A','ITF'].map(key=>formats[key]).filter(value=>value!==undefined);
+      const options=[camera.camId?{deviceId:{exact:camera.camId}}:{facingMode:'environment'},{facingMode:'user'}];
+      let failure;
+      for(let i=0;i<options.length;i++){
+        if(!current())return;
+        const reader=new window.Html5Qrcode('attendanceReader',{formatsToSupport:supported.length?supported:undefined,verbose:false});
+        camera.scanner=reader;
+        if(scannerPlaceholder)scannerPlaceholder.hidden=true;
+        try{
+          await reader.start(options[i],{fps:10},raw=>{if(current())void onCameraScan(raw);},()=>{});
+          failure=null;
+          if(i>0)camera.camId=null;
+          break;
+        }catch(error){
+          failure=error;await releaseScanner();
+          if(!/notfound|overconstrained|constraint|requested device|not found|no camera/i.test(String(error?.message||error)))throw error;
+        }
+      }
+      if(failure)throw failure;
+      if(!current()){await releaseScanner();return;}
+      camera.ready=true;
+      if(cameraRetry)cameraRetry.hidden=false;
+      if(cameraSwitch)cameraSwitch.hidden=false;
+      scannerMessage('Camera ready. Scan a classmate’s Student ID QR code or barcode.');
+      monitorCamera(generation);
+    }catch(error){
+      await releaseScanner();
+      if(!current())return;
+      if(scannerPlaceholder)scannerPlaceholder.hidden=false;
+      scannerMessage('Could not start camera: '+String(error?.message||error||'Camera unavailable')+'. Allow camera access, retry, or enter the ID manually.',true);
+      if(cameraRetry)cameraRetry.hidden=false;
+      if(cameraSwitch)cameraSwitch.hidden=false;
+    }finally{if(generation===camera.generation)camera.starting=false;}
+  });
+  return camera.task;
+}
+camera.camId=null;
+async function nextCamera(){
+  const generation=camera.generation;
+  if(!cameraAllowed())return;
   try{
-    await camera.stopTask;
     await ensureBarcodeLibrary();
-    if(camera.mode!=='camera'||generation!==camera.generation)return;
-    const formats=window.Html5QrcodeSupportedFormats||{};
-    const supported=['QR_CODE','CODE_128','CODE_39','EAN_13','EAN_8','UPC_A']
-      .map(key=>formats[key]).filter(value=>value!==undefined);
-    const reader=new window.Html5Qrcode('attendanceReader',{
-      formatsToSupport:supported.length?supported:undefined,verbose:false
-    });
-    camera.scanner=reader;
-    if(scannerPlaceholder)scannerPlaceholder.hidden=true;
-    // Same scanner settings as the normal Attendance page (kiosk included), so it behaves identically.
-    await reader.start(camera.camId?{deviceId:{exact:camera.camId}}:{facingMode:'environment'},
-      {fps:10,qrbox:{width:210,height:180}},
-      raw=>{void onCameraScan(raw);},()=>{});
-    if(generation!==camera.generation||camera.mode!=='camera'){
-      try{await reader.stop()}catch(e){}
-      try{reader.clear()}catch(e){}
-      return;
+    const list=await window.Html5Qrcode.getCameras();
+    if(generation!==camera.generation||!cameraAllowed())return;
+    const real=(list||[]).filter(c=>!/\b(ir|infrared|depth|virtual)\b/i.test(c.label||''));
+    const devices=real.length?real:list||[];
+    if(devices.length<2){scannerMessage('Only one usable camera was found. Try Restart Camera or manual entry.',true);return;}
+    const currentId=document.querySelector('#attendanceReader video')?.srcObject?.getVideoTracks()?.[0]?.getSettings()?.deviceId||camera.camId;
+    camera.camId=devices[(devices.findIndex(c=>c.id===currentId)+1)%devices.length].id;
+    void startCamera(true);
+  }catch{scannerMessage('Could not list cameras. Check camera permissions or enter the ID manually.',true);}
+}
+function monitorCamera(generation){
+  clearInterval(camera.frameTimer);
+  let previous=-1,stalled=0;
+  camera.frameTimer=setInterval(()=>{
+    if(generation!==camera.generation||!cameraAllowed())return;
+    const v=document.querySelector('#attendanceReader video');
+    const track=v?.srcObject?.getVideoTracks()?.[0];
+    if(v&&v.readyState>=2&&v.videoWidth&&v.currentTime!==previous&&track?.readyState!=='ended'){
+      previous=v.currentTime;stalled=0;return;
     }
-    scannerMessage('Camera ready. Scan a classmate’s Student ID QR code or barcode.');
-    setTimeout(()=>void blackCheck(generation),2500);
-  }catch(error){
-    if(generation!==camera.generation)return;
-    stopCamera();
-    scannerMessage('Could not start camera: '+(error?.message||'Camera permission denied')+
-      '. Enter Student ID manually or retry.',true);
-    if(cameraRetry)cameraRetry.hidden=false;
-  }
+    if(++stalled<3&&track?.readyState!=='ended')return;
+    clearInterval(camera.frameTimer);camera.frameTimer=null;
+    if(camera.recoveryCount<1){camera.recoveryCount++;void startCamera(true,true);}
+    else{stopCamera();scannerMessage('Camera stopped responding. Tap Restart Camera or use manual entry.',true);if(cameraRetry)cameraRetry.hidden=false;if(cameraSwitch)cameraSwitch.hidden=false;}
+  },2500);
 }
-// Some devices open an IR / depth / wrong camera that shows only black. Detect that and move to the next camera.
-camera.camId=null;camera.tries=0;
-async function nextCamera(auto){
-  let list=[];
-  try{list=await window.Html5Qrcode.getCameras();}catch(e){}
-  const real=(list||[]).filter(c=>!/\b(ir|infrared|depth|virtual)\b/i.test(c.label||''));
-  if(real.length)list=real;
-  if(!list.length||(auto&&list.length<2))return false;
-  const i=list.findIndex(c=>c.id===camera.camId);
-  camera.camId=list[(i+1)%list.length].id;
-  void startCamera();
-  return true;
+window.addEventListener('kiosk:switchcam',()=>void nextCamera());
+cameraSwitch?.addEventListener('click',()=>void nextCamera());
+function resumeCameraIfNeeded(){
+  if(camera.resumePending&&cameraAllowed()&&!camera.ready&&!camera.starting)void startCamera();
 }
-async function blackCheck(generation){
-  if(generation!==camera.generation||camera.mode!=='camera')return;
-  const v=document.querySelector('#attendanceReader video');
-  if(!v||!v.videoWidth)return;
-  try{
-    const c=document.createElement('canvas');c.width=24;c.height=24;
-    const g=c.getContext('2d');g.drawImage(v,0,0,24,24);
-    const d=g.getImageData(0,0,24,24).data;let sum=0;for(let k=0;k<d.length;k+=4)sum+=d[k]+d[k+1]+d[k+2];
-    if(sum/(d.length/4*3)<4&&camera.tries<3){camera.tries++;await nextCamera(true);}
-    else camera.tries=0;
-  }catch(e){}
-}
-window.addEventListener('kiosk:switchcam',()=>{camera.tries=0;void nextCamera(false);});
 function selectAttendanceMethod(method){
   const next=method==='camera'?'camera':'manual';
   if(camera.mode===next && next==='manual')return;
@@ -208,7 +240,7 @@ function selectAttendanceMethod(method){
   $('#cameraMethodButton').setAttribute('aria-selected',String(!manual));
   confirmation.replaceChildren();
   if(manual){
-    stopCamera();
+    camera.resumePending=false;stopCamera();
     scannerMessage('Camera stopped. Manual entry is ready.');
     studentInput.focus();
   }else{
@@ -217,7 +249,7 @@ function selectAttendanceMethod(method){
 }
 $('#manualMethodButton').addEventListener('click',()=>selectAttendanceMethod('manual'));
 $('#cameraMethodButton').addEventListener('click',()=>selectAttendanceMethod('camera'));
-cameraRetry.addEventListener('click',()=>{if(camera.mode==='camera')void startCamera();});
+cameraRetry.addEventListener('click',()=>{if(camera.mode==='camera')void startCamera(true);});
 
 const clockFormatter=new Intl.DateTimeFormat('en-PH',{timeZone:'Asia/Manila',hour:'2-digit',minute:'2-digit',second:'2-digit'});
 const dateFormatter=new Intl.DateTimeFormat('en-PH',{timeZone:'Asia/Manila',weekday:'short',month:'short',day:'numeric',year:'numeric'});
@@ -348,8 +380,8 @@ async function checkAuthorizationOnce() {
     if(!navigator.onLine)throw Object.assign(new Error('Failed to fetch'),{status:0});
     const {data:{user},error}=await client.auth.getUser();
     if(error&&isNetworkError(error))throw error;
-    state.authorized=false;state.operatorEmail='';state.operatorRole='';state.operatorClass='';state.operatorScope='';state.operatorExpires='';updateStation();
     if(error||!user){
+      state.authorized=false;state.operatorEmail='';state.operatorRole='';state.operatorClass='';state.operatorScope='';state.operatorExpires='';
       photoBlobs.clear();window.lscKiosk?.clearPhotos?.();
       state.mayorSession=null;
       updateStation();
@@ -370,7 +402,7 @@ async function checkAuthorizationOnce() {
       state.operatorClass=access.class_label||'';
       state.operatorExpires=access.expires_at||'';
       writeJSON(AUTH_KEY,{uid:user.id,email:state.operatorEmail,role:state.operatorRole,scope:state.operatorScope,cls:state.operatorClass,exp:state.operatorExpires});
-    }else{try{localStorage.removeItem(AUTH_KEY)}catch{}}
+    }else{state.operatorEmail='';state.operatorRole='';state.operatorClass='';state.operatorScope='';state.operatorExpires='';state.mayorSession=null;try{localStorage.removeItem(AUTH_KEY)}catch{}}
   }catch(error) {
     if(isNetworkError(error)){
       offlineFail=true;
@@ -393,6 +425,7 @@ async function checkAuthorizationOnce() {
     scannerMessage('Your attendance session is no longer authorized. Sign in again.',true);
   }
   if(state.authorized&&state.operatorRole==='class_mayor'&&!state.endingSession)await selfieGate();
+  resumeCameraIfNeeded();
 }
 // ===== Last 5 scans (shown under the result so a wrong scan can be spotted later) =====
 const RECENT_KEY='lsc_recent_scans_v1';
@@ -730,12 +763,13 @@ if(signOutButton)signOutButton.addEventListener('click',async()=>{
 });
 document.addEventListener('visibilitychange',()=>{
   if(document.hidden&&camera.mode==='camera'){
-    stopCamera();
-    scannerMessage('Camera stopped while the page was in the background. Tap Restart Camera to continue.');
+    camera.resumePending=true;stopCamera();
+    scannerMessage('Camera paused while the page was in the background.');
     if(cameraRetry)cameraRetry.hidden=false;
-  }else if(!document.hidden&&!state.demo)checkAuthorization();
+  }else if(!document.hidden){if(state.demo)resumeCameraIfNeeded();else void checkAuthorization();}
 });
-window.addEventListener('pagehide',stopCamera);
+window.addEventListener('pagehide',()=>{camera.resumePending=camera.mode==='camera';stopCamera();});
+window.addEventListener('pageshow',e=>{if(e.persisted){if(state.demo)resumeCameraIfNeeded();else void checkAuthorization();}});
 
 // ===== Class mayor selfie check-in (once per day, when enabled by the LSC) =====
 const SELFIE_DAY_KEY='lsc_selfie_day',SELFIE_Q_KEY='lsc_selfie_queue';
@@ -769,7 +803,7 @@ async function selfieGate(){
   }
   if(!required){await beginMayorSession();selfieBusy=false;return;}
   const wasCam=camera.mode==='camera';
-  stopCamera();
+  await stopCamera();
   if(!document.getElementById('sgStyle')){
     const st=document.createElement('style');st.id='sgStyle';
     st.textContent=`
@@ -916,11 +950,20 @@ function refreshKioskInfo(){
 }
 async function refreshKioskInfoOnce(){
   if(state.demo||!state.authorized||!navigator.onLine)return;
-  try{const {data,error}=await client.rpc('lsc_kiosk_info');if(!error&&data){state.maintenance=Boolean(data.maintenance_mode);state.timeOutOpensAt=data.time_out_opens_at||null;state.timeOutClosesAt=data.time_out_closes_at||null;updateStation();window.lscKiosk?.setInfo({...data,announcement:state.maintenance?'Maintenance Mode — attendance recording paused':data.announcement});}}catch(e){}
+  try{const {data,error}=await client.rpc('lsc_kiosk_info');if(!error&&data){state.maintenance=Boolean(data.maintenance_mode);state.timeOutOpensAt=data.time_out_opens_at||null;state.timeOutClosesAt=data.time_out_closes_at||null;updateStation();resumeCameraIfNeeded();window.lscKiosk?.setInfo({...data,announcement:state.maintenance?'Maintenance Mode — attendance recording paused':data.announcement});}}catch(e){}
 }
 window.addEventListener('kiosk:enter',()=>{void refreshKioskInfo();camera.mode='manual';selectAttendanceMethod('camera');updateClock();});
 window.addEventListener('kiosk:exit',()=>{selectAttendanceMethod('manual');});
-window.addEventListener('kiosk:id',e=>{if(!state.busy)void recordAttendance(null,e.detail);});
+window.addEventListener('kiosk:id',e=>{if(cameraAllowed())void onCameraScan(e.detail);});
+// USB/Bluetooth scanners also work in camera mode outside the kiosk; manual mode keeps native input.
+let hardwareBuffer='',hardwareLastKey=0;
+document.addEventListener('keydown',e=>{
+  if(window.lscKiosk?.isOn()||!cameraAllowed()||e.ctrlKey||e.altKey||e.metaKey||e.repeat||e.target?.closest?.('input,textarea,select,[contenteditable]')){hardwareBuffer='';return;}
+  const now=Date.now();if(now-hardwareLastKey>300)hardwareBuffer='';hardwareLastKey=now;
+  if(/^[0-9]$/.test(e.key)){hardwareBuffer+=e.key;if(hardwareBuffer.length>12)hardwareBuffer='';}
+  else if(e.key==='Enter'){const id=studentIdFromScan(hardwareBuffer);hardwareBuffer='';if(id){e.preventDefault();void onCameraScan(id);}}
+  else hardwareBuffer='';
+});
 updateClock();setInterval(()=>{if(!document.hidden)updateClock();},1000);
 // Expiring or revoked approval is always checked again by the database for every entry.
 setInterval(()=>{if(!document.hidden&&!state.demo&&!state.busy)checkAuthorization()},120000);
