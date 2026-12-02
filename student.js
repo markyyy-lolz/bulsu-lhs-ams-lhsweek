@@ -104,6 +104,7 @@ async function onCameraScan(raw){
     return;
   }
   const time=Date.now();
+  if(camera.failedId===studentId&&time<(camera.failedUntil||0))return;
   for(const [id,stamp] of camera.lastScans){
     if(time-stamp>8000)camera.lastScans.delete(id);
   }
@@ -127,10 +128,10 @@ async function onCameraScan(raw){
     }else if(status==='COOLDOWN'){
       scannerMessage('Attendance is outside the permitted time or cooldown. See the result message.',true);
     }else{
-      camera.lastScans.set(studentId,Date.now()-6000);
+      camera.lastScans.delete(studentId);camera.failedId=studentId;camera.failedUntil=Date.now()+2000;
       scannerMessage('Attendance was not recorded. Verify the ID or class and scan again.',true);
     }
-  }catch(error){scannerMessage('Scan could not be processed. Check the connection and try again.',true);}
+  }catch(error){camera.lastScans.delete(studentId);camera.failedId=studentId;camera.failedUntil=Date.now()+2000;scannerMessage('Scan could not be processed. Check the connection and try again.',true);}
   finally{camera.scanBusy=false;}
 }
 function startCamera(force=false,automatic=false){
@@ -953,7 +954,16 @@ async function refreshKioskInfoOnce(){
 }
 window.addEventListener('kiosk:enter',()=>{void refreshKioskInfo();camera.mode='manual';selectAttendanceMethod('camera');updateClock();});
 window.addEventListener('kiosk:exit',()=>{selectAttendanceMethod('manual');});
-window.addEventListener('kiosk:id',e=>{if(!state.busy)void recordAttendance(null,e.detail);});
+window.addEventListener('kiosk:id',e=>{if(cameraAllowed())void onCameraScan(e.detail);});
+// USB/Bluetooth scanners also work in camera mode outside the kiosk; manual mode keeps native input.
+let hardwareBuffer='',hardwareLastKey=0;
+document.addEventListener('keydown',e=>{
+  if(window.lscKiosk?.isOn()||!cameraAllowed()||e.ctrlKey||e.altKey||e.metaKey||e.repeat||e.target?.closest?.('input,textarea,select,[contenteditable]')){hardwareBuffer='';return;}
+  const now=Date.now();if(now-hardwareLastKey>300)hardwareBuffer='';hardwareLastKey=now;
+  if(/^[0-9]$/.test(e.key)){hardwareBuffer+=e.key;if(hardwareBuffer.length>12)hardwareBuffer='';}
+  else if(e.key==='Enter'){const id=studentIdFromScan(hardwareBuffer);hardwareBuffer='';if(id){e.preventDefault();void onCameraScan(id);}}
+  else hardwareBuffer='';
+});
 updateClock();setInterval(()=>{if(!document.hidden)updateClock();},1000);
 // Expiring or revoked approval is always checked again by the database for every entry.
 setInterval(()=>{if(!document.hidden&&!state.demo&&!state.busy)checkAuthorization()},120000);
