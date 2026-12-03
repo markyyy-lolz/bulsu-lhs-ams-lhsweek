@@ -715,6 +715,42 @@ async function previewStudentPhoto(sid,name){
  }catch(e){toast(e.message||'Could not load the photo.',true);}
 }
 
+const avatarCache=new Map(),avatarQueue=[];let avatarActive=0;
+function avatarHTML(sid,name,ini){
+ const u=avatarCache.get(sid);
+ return u?'<button type="button" class="sd-av has" data-act="previewPhoto" data-sid="'+esc(sid)+'" data-name="'+esc(name)+'" title="View larger"><img src="'+u+'" alt="" loading="lazy"></button>':'<span class="sd-av" data-sid="'+esc(sid)+'">'+esc(ini)+'</span>';
+}
+function hydrateAvatars(){
+ const ps=state.photoStatus;if(!ps||state.demo)return;
+ document.querySelectorAll('.sd-av[data-sid]').forEach(el=>{
+  const sid=el.dataset.sid;
+  if(avatarCache.has(sid)||el.dataset.q||ps.missing.has(sid))return;
+  el.dataset.q='1';avatarQueue.push(sid);
+ });
+ pumpAvatars();
+}
+async function pumpAvatars(){
+ while(avatarActive<5&&avatarQueue.length){
+  const sid=avatarQueue.shift();
+  if(avatarCache.has(sid))continue;
+  avatarActive++;
+  loadAvatar(sid).finally(()=>{avatarActive--;pumpAvatars();});
+ }
+}
+async function loadAvatar(sid){
+ try{
+  const tk=await fnToken();if(!tk)return;
+  const r=await fetch(SB_URL+'/functions/v1/lsc-student-photo',{method:'POST',headers:{apikey:SB_KEY,Authorization:'Bearer '+tk,'Content-Type':'application/json'},body:JSON.stringify({student_id:sid,small:true})});
+  if(r.status===404){avatarCache.set(sid,null);return;}
+  if(!r.ok)return;
+  const url=URL.createObjectURL(await r.blob());
+  avatarCache.set(sid,url);
+  document.querySelectorAll('.sd-av[data-sid="'+sid+'"]').forEach(el=>{
+   const b=document.createElement('button');b.type='button';b.className='sd-av has';b.dataset.act='previewPhoto';b.dataset.sid=sid;b.dataset.name=el.closest('tr')?.querySelector('.sd-name')?.textContent||'';b.title='View larger';
+   const im=document.createElement('img');im.src=url;im.alt='';b.appendChild(im);el.replaceWith(b);
+  });
+ }catch(_){/* try again on a later render */}
+}
 function showPanel(title,html){
  const o=document.createElement('div');
  o.style.cssText='position:fixed;inset:0;z-index:9999;background:rgba(15,28,52,.55);display:flex;align-items:flex-end;justify-content:center;padding:0';
@@ -843,9 +879,9 @@ function studentsHTML(){
  (filtered?'<button type="button" class="linkbtn" data-act="sdClear">Clear filters</button>':'')+'</div>'+
  '<div class="table-wrap sd-wrap"><table class="table sd-table"><thead><tr><th>Student</th><th>Grade &amp; section</th><th>Photo</th><th>Status</th><th></th></tr></thead><tbody>'+
  slice.map(s=>{const p=photoOf(s),unv=s.id_origin==='generated_pending_verification';
-  return '<tr class="'+(s.active?'':'sd-off')+'"><td><div class="sd-who"><span class="sd-av">'+esc(ini(s.full_name))+'</span><div><div class="sd-name">'+esc(s.full_name)+'</div><div class="sd-id mono">'+esc(s.student_id)+(unv?' <span class="badge out">Unverified ID</span>':'')+'</div></div></div></td>'+
+  return '<tr class="'+(s.active?'':'sd-off')+'"><td><div class="sd-who">'+avatarHTML(s.student_id,s.full_name,ini(s.full_name))+'<div><div class="sd-name">'+esc(s.full_name)+'</div><div class="sd-id mono">'+esc(s.student_id)+(unv?' <span class="badge out">Unverified ID</span>':'')+'</div></div></div></td>'+
   '<td>'+esc(s.grade_level||'—')+'<div class="muted small">'+esc(s.section||'—')+'</div></td>'+
-  '<td>'+(p==='yes'?'<button class="linkbtn" data-act="previewPhoto" data-sid="'+esc(s.student_id)+'" data-name="'+esc(s.full_name)+'">✓ View</button>':p==='no'?'<span class="badge off">✗ No photo</span>':'<span class="muted small">—</span>')+'</td>'+
+  '<td>'+(p==='yes'?'<span class="badge">✓ Photo</span>':p==='no'?'<span class="badge off">✗ No photo</span>':'<span class="muted small">—</span>')+'</td>'+
   '<td><span class="badge '+(s.active?'':'off')+'">'+(s.active?'Active':'Inactive')+'</span></td>'+
   '<td class="sd-end"><button class="linkbtn" data-act="editStudent" data-id="'+esc(s.id)+'">Edit</button></td></tr>';}).join('')+'</tbody></table></div>'+
  (rows.length?'':'<div class="empty">No matching students.</div>')+pager+'</div>';
@@ -1013,6 +1049,7 @@ function render(){
    lastAnimatedPage=state.page;
  }
  document.getElementById('studentID')?.focus();
+ if(state.page==='students')hydrateAvatars();
 }
 async function logOut(){
  if(!state.demo)await sb.auth.signOut();

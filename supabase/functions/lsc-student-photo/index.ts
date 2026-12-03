@@ -89,6 +89,7 @@ function sniff(b: Uint8Array): string | null {
 const SMALL = 350 * 1024;           // originals up to this size are used as-is; bigger ones use a small Drive thumbnail
 const fileCache = new Map<string, { list: any[]; t: number }>();
 const photoCache = new Map<string, { bytes: ArrayBuffer; mime: string; t: number }>();
+const smallCache = new Map<string, { bytes: ArrayBuffer; mime: string; t: number }>();
 const FILE_TTL = 30 * 60_000, PHOTO_TTL = 60 * 60_000;
 function trim(m: Map<string, any>, max: number) { while (m.size > max) m.delete(m.keys().next().value as string); }
 
@@ -139,9 +140,9 @@ async function findDrivePhoto(token: string, folderId: string, studentId: string
   if (list.length) { fileCache.set(key, { list, t: Date.now() }); trim(fileCache, 800); }
   return list;
 }
-async function thumb(token: string, file: any) {
+async function thumb(token: string, file: any, px = 640) {
   if (!file.thumbnailLink) return null;
-  const t = String(file.thumbnailLink).replace(/=s\d+$/, "") + "=s640";
+  const t = String(file.thumbnailLink).replace(/=s\d+$/, "") + "=s" + px;
   const r = await fetch(t, { headers: { Authorization: "Bearer " + token } });
   if (!r.ok) return null;
   const mime = r.headers.get("Content-Type")?.split(";")[0] || "image/jpeg";
@@ -163,8 +164,9 @@ async function loadDrivePhoto(token: string, file: any) {
   if (!size || size <= MAX_PHOTO_BYTES) { const o = await original(token, file); if (o) return o; }
   return await thumb(token, file);                                              // e.g. HEIC
 }
-async function findAndLoad(token: string, folderId: string, studentId: string) {
+async function findAndLoad(token: string, folderId: string, studentId: string, small = false) {
   for (const f of await findDrivePhoto(token, folderId, studentId)) {
+    if (small) { const t = await thumb(token, f, 160); if (t) return t; }   // avatar size: a few KB
     const img = await loadDrivePhoto(token, f);
     if (img) return img;
   }
@@ -182,7 +184,7 @@ Deno.serve(async (request: Request) => {
   if (!url || !anon || !serviceRole) return jsonError("Photo service is not configured", 503);
 
   try {
-    let body: { student_id?: string; action?: string };
+    let body: { student_id?: string; action?: string; small?: boolean };
     try { body = await request.json(); } catch { return jsonError("Invalid request", 400); }
     const roster = body.action === "roster";
     const studentId = String(body.student_id || "").trim();
@@ -273,13 +275,15 @@ Deno.serve(async (request: Request) => {
     const folderId = String(cls?.photo_folder_id || "").trim();
     if (!/^[A-Za-z0-9_-]{10,}$/.test(folderId)) return jsonError("Photo folder not configured", 404);
 
-    const cached = photoCache.get(studentId);
+    const small = body.small === true;
+    const cache = small ? smallCache : photoCache;
+    const cached = cache.get(studentId);
     let img: { bytes: ArrayBuffer; mime: string } | null = null;
     if (cached && Date.now() - cached.t < PHOTO_TTL) img = cached;
     else {
       if ("e" in tokenRes) throw (tokenRes as any).e;
-      img = await findAndLoad((tokenRes as any).v, folderId, studentId);
-      if (img) { photoCache.set(studentId, { ...img, t: Date.now() }); trim(photoCache, 120); }
+      img = await findAndLoad((tokenRes as any).v, folderId, studentId, small);
+      if (img) { cache.set(studentId, { ...img, t: Date.now() }); trim(cache, small ? 900 : 120); }
     }
     if (!img) return jsonError("Student photo not found", 404);
     return new Response(img.bytes, {
