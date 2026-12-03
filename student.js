@@ -691,14 +691,14 @@ async function recordAttendance(event=null,scannedId=null) {
         void loadStudentPhotoUrl(result.student_id||id).then(url=>{if(url)window.lscKiosk.photo(url,result.student_id||id,true);});
       }
       appendMessage(status==='DUPLICATE'?'DUPLICATE':result.event_type,
-        (status==='DUPLICATE'?'Previous ':'Time ')+result.event_type,
+        result.complete?'Already done today':(status==='DUPLICATE'?'Previous ':'Time ')+result.event_type,
         [
           (result.full_name||'Student')+' · '+(result.student_id||id),
           (result.grade_level||'')+' '+(result.section||''),
           formatTime(result.recorded_at)+' · Philippine Standard Time',
           'Recorded by: '+(result.recorded_by_email||state.operatorEmail||'Unknown operator')+
              (result.recorded_by_role==='class_mayor'?' (Class Mayor)':result.recorded_by_role==='official'?' (LSC Official)':result.recorded_by_role==='attendance_volunteer'?' (Approved Volunteer)':''),
-          ...(status==='DUPLICATE'?['No extra attendance record was created.']:[])
+          ...(result.complete?['Time IN and Time OUT are both recorded. No more records for today.']:status==='DUPLICATE'?['No extra attendance record was created.']:[])
         ]
       );
     }
